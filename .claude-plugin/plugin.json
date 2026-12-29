@@ -1,0 +1,7 @@
+{
+  "name": "yaah",
+  "version": "0.1.0",
+  "description": "Spec-Driven Development für Claude Code: Regeln im Interview festlegen, Features autonom planen und umsetzen, mit harten Gates vor jedem Commit.",
+  "author": { "name": "Florian Jud" },
+  "license": "MIT"
+}

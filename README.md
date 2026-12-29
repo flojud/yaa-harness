@@ -1,0 +1,132 @@
+# yaah – Yet Another Agent Harness
+
+yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code). Du legst einmal fest, was in deinem Projekt gilt. Danach beschreibst du ein Feature, und Agents planen es, bauen es, prüfen es und mergen es in deinen Branch, ohne Rückfragen.
+
+**Harness > Modell:** Klare Specs, harte Gates und sauberer Kontext bringen mehr als das nächste größere Modell. Ob etwas fertig ist, entscheidet deshalb kein Agent, sondern der Exit-Code deiner Tests, Linter und Regeln.
+
+> **Früher Stand (0.1.0).** Alle drei Phasen liefen an einem kleinen Python-Projekt echt durch. Neuere Teile wie die geprüften Regeln in `plan` und `implement`, das Vereinfachen und die Checklisten sind bisher nur durch automatische Tests abgesichert.
+
+## Die drei Befehle
+
+| Befehl | Was passiert | Deine Rolle |
+| --- | --- | --- |
+| `/yaah:init` | Installiert Prüfwerkzeuge und hält im Interview fest, wohin dein Projekt will und welche Regeln ausnahmslos gelten | Du antwortest und gibst jede Regel frei |
+| `/yaah:plan` | User Stories, Architektur und Tasks, jeder Schritt mit Review | Du liest den Plan und änderst ihn, wenn nötig |
+| `/yaah:implement` | Setzt Task für Task um, mit Gates nach jedem Task, dann Code-Review, Abnahme und Merge | Keine |
+
+## Installation
+
+Du brauchst:
+
+- Claude Code (getestet mit 2.1.358) auf macOS oder Linux, unter Windows über WSL
+- Git, Python 3.11 oder neuer und Node.js 22 (ab 22.18) oder ab 24, mit npm
+- rund 600 MB Platz für die Prüfwerkzeuge
+
+In Claude Code:
+
+```
+/plugin marketplace add flojud/yaa-harness
+/plugin install yaah@yaah
+/reload-plugins
+```
+
+Claude Code meldet dabei, dass Pakete nicht installiert wurden. Das ist in Ordnung, `/yaah:init` holt sie nach.
+
+Aktualisieren und entfernen geht im Terminal:
+
+```bash
+claude plugin update yaah@yaah
+claude plugin uninstall yaah@yaah
+```
+
+## Beispiel
+
+Eine Rezepte-Website soll eine Einkaufsliste bekommen. Das Projekt ist ein Git-Repo mit mindestens einem Commit.
+
+### 1. Regeln festlegen, einmal pro Projekt
+
+```
+/yaah:init
+```
+
+Das Interview ist gründlich, plane dafür Ruhe ein. Du kannst es unterbrechen und später fortsetzen. Heraus kommen Regeln wie diese:
+
+```markdown
+#### DATA-1: Keine fremden Server
+NIE lädt die Website etwas von einem fremden Server. Auch keine Schriften, Karten oder Analyse.
+Prüfung: automatisch
+```
+
+Was sich automatisch prüfen lässt, läuft ab jetzt nach jedem Task oder vor der Abnahme. Den Rest beantwortet das Code-Review Regel für Regel.
+
+### 2. Feature planen
+
+```
+/yaah:plan Wer kocht, soll die Zutaten eines Rezepts mit in den Supermarkt nehmen können.
+Auf jeder Rezeptseite gibt es dafür den Knopf „Auf die Einkaufsliste“. Die Liste fasst
+gleiche Zutaten aus mehreren Rezepten zusammen und lässt sich abhaken. Sie ist nach dem
+Neuladen noch da, ohne Konto. Nicht dabei: Listen teilen und Einheiten umrechnen.
+```
+
+Ein guter Auftrag sagt, **für wen** es ist, **was** man danach tun kann und was **nicht** dazugehört. Den technischen Weg wählt der Architekt, außer er ist dir wichtig: Dann schreib ihn dazu.
+
+Der Plan liegt danach als Text in deinem Repo:
+
+```
+.yaah/memory/
+├── governance.md          Richtung und Regeln aus /yaah:init
+├── rules.json             die automatischen Prüfungen dazu
+└── einkaufsliste/
+    ├── request.md         dein Auftrag, wörtlich
+    ├── stories.md         User Stories mit prüfbaren Kriterien
+    ├── architecture.md    Aufbau und Entscheidungen
+    └── tasks.json         Tasks mit Status
+```
+
+Lies vor allem, was unter „Annahmen“ und „Nicht enthalten“ steht: Dort haben Agents für dich entschieden.
+
+### 3. Umsetzen lassen
+
+```
+/yaah:implement
+```
+
+Gearbeitet wird auf dem Branch `yaah/einkaufsliste`. Am Ende steht eines von drei Ergebnissen:
+
+- **abgenommen:** Alles ist geprüft und in deinen Branch gemergt. Nur wenn der sich während des Laufs verändert hat, mergst du selbst.
+- **nicht abgenommen:** Der Abnahme fehlt nach drei Runden noch etwas. Der Branch bleibt liegen.
+- **unvollständig:** Einzelne Tasks sind gescheitert, der Bericht nennt den Grund. Der Branch bleibt liegen.
+
+Ein neuer Aufruf setzt einen liegen gebliebenen Branch fort. Willst du mittendrin abbrechen, sag es Claude.
+
+## Was geprüft wird
+
+yaah erkennt selbst, was zu deinem Projekt passt, und bevorzugt deine eigenen Scripts und Configs:
+
+- **Nach jedem Task:** Linter, Formatierung, Typen, Tests und deine Regeln. Ohne eigenen Linter gilt für geänderte Zeilen der Airbnb Style Guide (JavaScript, TypeScript) oder PEP 8 (Python).
+- **Vor Review und Abnahme:** Build, End-to-End-Tests, Lücken in Abhängigkeiten, Sicherheitslücken und Zugangsdaten im Code.
+
+JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein `Makefile` mit Zielen wie `lint`, `test` und `build`. **Ohne Tests ist jeder Task rot.** Hat dein Projekt noch keine, legt der erste Task sie an.
+
+## Gut zu wissen
+
+- **Sauber starten:** `/yaah:implement` verlangt, dass du eigene Änderungen vorher committest oder stashst.
+- **Freigaben:** `/yaah:init` bietet an, übliche Befehle in `.claude/settings.json` freizugeben, damit Agents nicht bei jedem nachfragen. Sie führen dann eigenen Code auf deinem Rechner aus. `git push`, Veröffentlichen und `rm` sind nicht dabei.
+- **Kein Push:** yaah committet und mergt nur lokal.
+- **Verbrauch:** Ein Lauf startet viele Agents, mehrere davon mit Opus. Fang mit einem kleinen Feature an.
+- **Netz:** semgrep lädt seine Regeln, und die Audits fragen Paketnamen und Versionen bei npm und PyPI ab. Eigene Server hat yaah nicht.
+- **Sprache:** Interview, Dokumente und Berichte sind auf Deutsch.
+
+## Mitentwickeln
+
+```bash
+git clone https://github.com/flojud/yaa-harness
+claude --plugin-dir ./yaa-harness        # im Projekt, in dem du es ausprobieren willst
+python3 -B scripts/test_gate.py          # Tests, im Ordner yaa-harness
+```
+
+Aufbau und Entscheidungen stehen in [AGENTS.md](AGENTS.md).
+
+## Lizenz
+
+[MIT](LICENSE.md). Übernommene Quellen und ihre Lizenzen stehen in [THIRD-PARTY.md](THIRD-PARTY.md).

@@ -1,0 +1,12 @@
+{
+  "name": "yaah",
+  "description": "yaah, ein Harness für Spec-Driven Development mit Claude Code",
+  "owner": { "name": "Florian Jud" },
+  "plugins": [
+    {
+      "name": "yaah",
+      "source": "./",
+      "description": "Spec-Driven Development für Claude Code: Regeln im Interview festlegen, Features autonom planen und umsetzen, mit harten Gates vor jedem Commit."
+    }
+  ]
+}

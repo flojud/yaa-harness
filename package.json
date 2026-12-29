@@ -1,0 +1,16 @@
+{
+  "name": "yaah",
+  "private": true,
+  "description": "Prüfwerkzeuge des Plugins, installiert von scripts/install.py",
+  "dependencies": {
+    "@alibaba-group/open-code-review": "1.15.4",
+    "eslint": "10.17.0",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.79.0"
+  },
+  "overrides": {
+    "eslint-plugin-jsx-a11y": { "eslint": "$eslint" }
+  }
+}

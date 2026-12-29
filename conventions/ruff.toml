@@ -1,0 +1,29 @@
+# Code-Stil für Python, das Gegenstück zu eslint.config.mjs: PEP 8, typische Fehler, unnötige Umwege.
+# Gilt in Projekten ohne eigenen Linter, scripts/style.py meldet nur geänderte Zeilen.
+# `# noqa` wirkt hier nicht. Deshalb fehlt, was auch richtigen Code trifft. Formatierung prüft diese Datei nicht.
+# Mit eigener Config beachtet ruff `requires-python` nicht. Deshalb gilt die neueste Syntax als erlaubt, und Regeln, die
+# neuere Schreibweisen verlangen (UP), fehlen: In einem Projekt für Python 3.8 bräche `int | None` das Programm.
+target-version = "py314"
+
+[lint]
+select = [
+    "F", "E4", "E7", "E9", "W605", # Pyflakes und PEP 8
+    "N",                           # Namen nach PEP 8
+    "B",                           # typische Fehler, etwa veränderliche Vorgabewerte
+    "C4", "SIM", "PIE", "RET505",  # unnötige Umwege
+    "PLE", "S110", "S112",         # verschluckte Fehler
+]
+ignore = [
+    "B008",           # Funktionsaufruf als Vorgabewert, üblich in FastAPI
+    "B018",           # Zugriff, der nur prüft, ob es etwas gibt
+    "B905",           # zip ohne strict
+    "C419",           # any([...]), wenn wirklich jeder Aufruf laufen soll
+    "E402",           # Import nach sys.path oder nach dem Laden der Umgebung
+    "N803", "N806",   # X_train und andere Namen aus der Mathematik
+    "N818",           # Ausnahmen müssen nicht auf Error enden
+    "SIM105", "SIM108", "SIM117", # Geschmack
+    "SIM115",         # open() ohne with, wenn die Datei zurückgegeben wird
+]
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401", "F403", "F405"] # reicht Namen nur weiter
