@@ -35,6 +35,7 @@ Bei jeder Aktion außer `done`: Starte genau einen Subagent mit `agent` und `pro
 Bei `done` ist der Lauf beendet. Berichte knapp:
 
 - Ergebnis (`result`), Verbleib des Branches (`branch`), Commit-Bereich, Zahl der Reviews und Abnahmerunden
+- bei `ohne Code-Review`: Der `code-reviewer` lieferte kein gültiges Urteil, deshalb ist nichts gemergt. Ein neuer Aufruf holt das Review nach
 - jeden Task mit Status. Ein gescheiterter Task mit `simplify` ist nur eine Vereinfachung, die nicht gelang
 - Werkzeuge, die nicht installiert sind und deshalb nicht geprüft haben (`missing`)
 - Abweichungen von der Governance, die ein Subagent genannt hat, mit dem Satz

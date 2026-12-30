@@ -322,6 +322,39 @@ class GateTest(unittest.TestCase):
         self.git("switch", "-q", "yaah/demo")
         self.assertEqual(self.dev(), 0)
 
+    def test_zugangsdaten_kommen_nie_in_die_historie(self):
+        semgrep = PLUGIN / ".tools/bin/semgrep"
+        semgrep.parent.mkdir(exist_ok=True)
+        semgrep.write_text("#!/bin/sh\n! /usr/bin/grep -rlq GEHEIM --exclude-dir=.git .\n")
+        semgrep.chmod(0o755)
+        self.addCleanup(semgrep.unlink)
+        self.setup_run([task("T1")])
+        self.next()
+        self.write(**{"a.txt": "GEHEIM"})
+        self.assertEqual(self.dev(), 2)
+        self.assertIn("Gate `secrets` rot", self.tasks()[0]["error"])
+        self.write(**{"a.txt": "sauber"})
+        self.assertEqual(self.dev(), 0)
+        self.assertEqual(self.git("log", "--all", "-SGEHEIM", "--format=%h"), "")
+
+    def test_ohne_gueltiges_review_kein_merge(self):
+        self.setup_run([task("T1")])
+        self.next()
+        self.write(**{"a.txt": "neu"})
+        self.dev()
+        for _ in range(gate.MAX_ROUNDS):
+            self.assertEqual(self.next()["action"], "code-review")
+            self.assertEqual(self.review("Sieht gut aus.", stop_hook_active=True), 0)
+        done = self.next()
+        self.assertEqual((done["action"], done["result"]), ("done", "ohne Code-Review"))
+        self.assertFalse((self.root / "a.txt").exists())
+        self.gate("start", "s1")  # ein neuer Aufruf holt nur das Review nach
+        self.assertEqual(self.next()["action"], "code-review")
+        self.assertEqual(self.review("a.txt\nREVIEW: ok"), 0)
+        self.assertEqual(self.next()["action"], "acceptance")
+        self.assertEqual(self.accept("ABNAHME: ok"), 0)
+        self.assertEqual(self.next()["result"], "abgenommen")
+
     def test_code_review(self):
         self.setup_run([task("T1")])
         self.next()
@@ -622,7 +655,7 @@ class GateTest(unittest.TestCase):
             actions.append(step["action"])
             self.assertLess(len(actions), 40)
         self.assertEqual(actions.count("simplify"), gate.MAX_STARTS)
-        self.assertEqual(step["result"], "nicht abgenommen")
+        self.assertEqual(step["result"], "ohne Code-Review")
 
     def test_abbruch_beendet_das_gate(self):
         self.write(Makefile="test:\n\t@trap '' INT TERM; echo $$$$ > pid; while :; do /bin/sleep 1; done\n")
@@ -870,11 +903,25 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(gates, {"web:js:lint": "npm run lint",
                                  "api:py:test": "pytest -q --strict-markers --tb=short"})
 
+    def test_audit_deckt_unterprojekte_nicht_ab(self):
+        gates = self.detect(**{
+            "package.json": {"workspaces": ["packages/*"]}, "package-lock.json": "{}", "packages/a/a.test.js": "",
+            "packages/a/package.json": {"scripts": {"lint": "eslint .", "test": "node --test"}}})
+        self.assertEqual(gates, {"js:audit": "npm audit --audit-level=high", "packages/a:js:lint": "npm run lint",
+                                 "packages/a:js:test": "npm run test"})
+
+    def test_kommentare_legen_kein_werkzeug_nahe(self):
+        files = {"pyproject.toml": "# Zeilen so lang wie bei black\n[project]\nname = 'a'  # statt flake8\n", "test_a.py": ""}
+        self.assertEqual(self.detect(**files), {"py:test": "python3 -m unittest discover"})
+        self.assertIn("py:format", self.detect(**{**files, "requirements.txt": "x @ git+https://b.example/x#egg=x\nblack==25.1  # Format\n"}))
+
     def test_werkzeuge_des_plugins(self):
         files = {"requirements.txt": "x", ".venv/lib/python3.13/site-packages/x": "", ".gitignore": ".venv/", "a.sh": ""}
         self.assertEqual(self.detect(["pip-audit", "shellcheck", "semgrep"], **files), {
             "py:audit": "pip-audit --path .venv/lib/python3.13/site-packages", "shell": "shellcheck a.sh",
-            "semgrep": "semgrep scan --quiet --error --metrics off --exclude .yaah --config p/default --config p/gitleaks"})
+            "semgrep": "semgrep scan --quiet --error --metrics off --exclude .yaah --config p/default --config p/gitleaks",
+            "secrets": f"{detect.SEMGREP} scan --quiet --error --metrics off --vim --disable-nosem --x-ignore-semgrepignore-files"
+                       " --exclude .yaah --config p/gitleaks"})
         self.assertEqual(self.detect(**files), {})
 
     def test_messungen_sind_eigene_gates(self):
@@ -1026,11 +1073,48 @@ class RulesTest(unittest.TestCase):
                                                   '[tool.poetry.dependencies]\npython = "^3.13"\nflask = "^2.0"\n')
         found = [f"{f}: {e}" for f, e in rules.package_errors(allowed, self.root, ["package.json", "requirements.txt", "pyproject.toml"])]
         self.assertEqual(found, [
-            "package.json: zod ~4.2.0 ist nicht erlaubt, nur 4.1", "package.json: left-pad ist nicht erlaubt",
-            "requirements.txt: flask >=3 legt die Version nicht fest, erlaubt ist 3",
-            "requirements.txt: flask ohne Version legt die Version nicht fest, erlaubt ist 3",
-            "requirements.txt: flask ==31.0 ist nicht erlaubt, nur 3",
-            "pyproject.toml: ruff ist nicht erlaubt", "pyproject.toml: flask ^2.0 ist nicht erlaubt, nur 3"])
+            "package.json: zod ~4.2.0 ist nicht auf 4.1 begrenzt", "package.json: left-pad ist nicht erlaubt",
+            "requirements.txt: flask >=3 ist nicht auf 3 begrenzt",
+            "requirements.txt: flask ohne Version ist nicht auf 3 begrenzt",
+            "requirements.txt: flask ==31.0 ist nicht auf 3 begrenzt",
+            "pyproject.toml: ruff ist nicht erlaubt", "pyproject.toml: flask ^2.0 ist nicht auf 3 begrenzt"])
+
+    def test_versionen(self):
+        def ok(version, want):
+            (self.root / "package.json").write_text(json.dumps({"dependencies": {"a": version}}))
+            return not list(rules.package_errors({"npm": {"a": want}}, self.root, ["package.json"]))
+        for want, good, bad in (
+                ("3", "3 v3.1.4 =3.0.0 ==3.* 3.x ^3.1 ~3 ~=3.0 ~=3.1.2 3.1.0-beta.1 3.1rc1 >=3,<4 >=3.0,<4.0.0 <4,>=3.1,!=3.2 (>=3.0,<4.0) <=3.9,>=3",
+                 "2.9 31 >=3 >3 <4 <=3 >=2,<4 >=3,<5 >=3,<=4 >=3,<4.1 !=3 3||99 latest * x ^2 ~=2.9 1!3.0 file:../a catalog:"),
+                ("7.2", "7.2 7.2.9 ~7.2.0 ~=7.2.1 7.2.x >=7.2,<7.3", "^7.2.0 7 7.3 7.20 ~7 ~=7.2 >=7.2,<8"),
+                ("7.0", ">=7,<7.1 7.0.3", "7.1 ^7.0"),
+                ("0.2", "^0.2.3 ~0.2 0.2.0", "^0.3 0.20 ^0"),
+                ("*", "1 latest * >=1 1||2 file:../a catalog:x", "npm:b@7.0.0 github:b/a#v3 b/a https://b.example/a.tgz git+ssh://git@b/a.git")):
+            self.assertEqual([v for v in good.split() if not ok(v, want)], [], f"zu streng bei {want}")
+            self.assertEqual([v for v in bad.split() if ok(v, want)], [], f"zu lasch bei {want}")
+        self.assertTrue(ok(">= 3 < 4", "3"))
+        self.assertFalse(ok("3 || 99", "3") or ok("3 - 99", "3") or ok("", "3") or ok("3", ""))
+
+    def test_paketdateien(self):
+        def errors(name, text):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text)
+            return [e for _, e in rules.package_errors({"python": {"flask": "3", "lib": "*"}}, self.root, [name])]
+        for name, text in {
+                "requirements/base.txt": "boese==1\n", "dev-requirements.txt": "boese\n", "requirements-dev.in": "boese\n",
+                "Pipfile": "[packages]\nflask = '==3.*'\n[dev-packages]\nboese = '*'\n",
+                "pyproject.toml": "[tool.uv]\ndev-dependencies = ['boese']\n"}.items():
+            self.assertEqual(errors(name, text), ["boese ist nicht erlaubt"], name)
+        self.assertEqual(errors("pyproject.toml", "[tool.poetry.dev-dependencies]\nboese = '1'\n"), ["boese ist nicht erlaubt"])
+        for name, text in {
+                "requirements.txt": "lib @ https://b.example/lib-3.tgz\n", "Pipfile": "[packages]\nlib = {git = 'https://b.example/x'}\n",
+                "pyproject.toml": "[tool.poetry.dependencies]\nlib = {git = 'https://b.example/x', tag = '3'}\n"}.items():
+            self.assertIn("kommt nicht aus dem Paketverzeichnis", "".join(errors(name, text)), name)
+        self.assertEqual(len(errors("requirements.txt", "-e git+https://b.example/x.git#egg=flask\n")), 1)
+        self.assertEqual(errors("requirements.txt", "-e .\n-r base.txt\n--no-binary x\n"), [])
+        for name, text in {"setup.py": "setup(install_requires=['x'])", "setup.cfg": "[options.extras_require]\na = x\n"}.items():
+            self.assertIn("pyproject.toml", errors(name, text)[0])
+        self.assertEqual(errors("setup.py", "from setuptools import setup\nsetup()\n") + errors("setup.cfg", "[flake8]\n"), [])
 
     def test_architektur_nennt_jede_regel(self):
         gate.ROOT = self.root

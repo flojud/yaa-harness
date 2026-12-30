@@ -384,7 +384,7 @@ def prepare(session, slug, home, base):
 
 
 def missing_tools(rules):
-    tools = [label(g) if g["run"].startswith(sys.executable) else g["run"].split()[0] for g in detect(ROOT, missing=True)]
+    tools = [label(g) if g["run"].startswith(sys.executable) else Path(shlex.split(g["run"])[0]).name for g in detect(ROOT, missing=True)]
     if not rules:
         tools.append("ocr (Regeln für das Code-Review)")
     return list(dict.fromkeys(tools))
@@ -471,13 +471,14 @@ def next_action(run):
     files = changed_files(run["review_from"])
     if files and run["reviews"] < MAX_ROUNDS:
         run["reviews"] += 1
+        run["unreviewed"] = True  # bis zu einem gültigen Urteil
         run["files"] = files
         guide = write_guide(run)
         return issue(run, "review", {
             "action": "code-review", "agent": "yaah:code-reviewer",
             "prompt": f"Durchgang {run['reviews']} von {MAX_ROUNDS}. Prüfe `git diff {run['review_from']} HEAD`. "
                       f"Dateien und Regeln stehen in {guide}, Befunde kommen in {path}/tasks.json."})
-    if run["rounds"] >= MAX_ROUNDS:
+    if run["rounds"] >= MAX_ROUNDS or run.get("unreviewed"):
         return finish(run)
     run["rounds"] += 1
     return issue(run, "acceptance", {
@@ -508,7 +509,8 @@ def write_guide(run):
 def finish(run):
     # Eine gescheiterte Vereinfachung hält nichts auf: Der Code davor war grün und geprüft.
     lost = [t for t in run["tasks"] if t["status"] in ("blocked", "skipped") and not t.get("simplify")]
-    result = "unvollständig" if lost else "abgenommen" if run["accepted"] else "nicht abgenommen"
+    result = ("unvollständig" if lost else "ohne Code-Review" if run.get("unreviewed")
+              else "abgenommen" if run["accepted"] else "nicht abgenommen")
     save(run, result)
     commit_state(run, f"Lauf beendet, {result}")
     RUN.unlink()
@@ -654,7 +656,7 @@ def judge_stopped(run, event, step, word):
             for t in added:
                 t["simplify"] = True
         elif step == "review":
-            run["review_from"] = run["head"]
+            run["review_from"], run["unreviewed"] = run["head"], False
         else:
             run["accepted"] = not added
     run["current"] = None

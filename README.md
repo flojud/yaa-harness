@@ -121,6 +121,7 @@ Gearbeitet wird auf dem Branch `yaah/einkaufsliste`. Am Ende steht eines von dre
 
 - **abgenommen:** Alles ist geprüft und in deinen Branch gemergt. Nur wenn der sich während des Laufs verändert hat, mergst du selbst.
 - **nicht abgenommen:** Der Abnahme fehlt nach drei Runden noch etwas. Der Branch bleibt liegen.
+- **ohne Code-Review:** Der Prüfer kam zu keinem gültigen Urteil. Der Branch bleibt liegen, ein neuer Aufruf holt das Review nach.
 - **unvollständig:** Einzelne Tasks sind gescheitert, der Bericht nennt den Grund. Der Branch bleibt liegen.
 
 Ein neuer Aufruf setzt einen liegen gebliebenen Branch fort. Willst du mittendrin abbrechen, sag es Claude, in OpenCode reicht Esc.
@@ -129,8 +130,8 @@ Ein neuer Aufruf setzt einen liegen gebliebenen Branch fort. Willst du mittendri
 
 yaah erkennt selbst, was zu deinem Projekt passt, und bevorzugt deine eigenen Scripts und Configs:
 
-- **Nach jedem Task:** Linter, Formatierung, Typen, Tests und deine Regeln. Ohne eigenen Linter gilt für geänderte Zeilen der Airbnb Style Guide (JavaScript, TypeScript) oder PEP 8 (Python).
-- **Vor Review und Abnahme:** Build, End-to-End-Tests, Lücken in Abhängigkeiten, Sicherheitslücken und Zugangsdaten im Code.
+- **Nach jedem Task:** Linter, Formatierung, Typen, Tests, Zugangsdaten im Code und deine Regeln. Ohne eigenen Linter gilt für geänderte Zeilen der Airbnb Style Guide (JavaScript, TypeScript) oder PEP 8 (Python).
+- **Vor Review und Abnahme:** Build, End-to-End-Tests, Lücken in Abhängigkeiten und Sicherheitslücken im Code.
 
 JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein `Makefile` mit Zielen wie `lint`, `test` und `build`. **Ohne Tests ist jeder Task rot.** Hat dein Projekt noch keine, legt der erste Task sie an.
 

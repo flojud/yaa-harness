@@ -35,6 +35,7 @@ JS_TEST = r"[._-](test|spec)\.[cm]?[jt]sx?$|(^|/)(__tests__|tests?)/.*\.[cm]?[jt
 PLUGIN = Path(__file__).parent.parent
 CODE = {"js": r"(?<!\.min)(?<!\.d)\.([cm]?[jt]s|[jt]sx)$", "py": r"\.pyi?$"}
 LINTERS = {"js": PLUGIN / "node_modules/.bin/eslint", "py": PLUGIN / ".tools/bin/ruff"}
+SEMGREP = PLUGIN / ".tools/bin/semgrep"
 TIMEOUT = {"task": 600, "final": 1800}
 
 
@@ -47,6 +48,7 @@ LABELS = {
     "audit": "Lücken in Abhängigkeiten", "security": "Unsicherer Python-Code", "shell": "Shell-Skripte",
     "docker": "Dockerfiles", "workflows": "GitHub Actions", "terraform": "Terraform-Format", "yaml": "YAML", "sql": "SQL",
     "openapi": "OpenAPI-Vertrag", "semgrep": "Sicherheitslücken und Zugangsdaten im Code", "iac": "Unsichere Infrastruktur",
+    "secrets": "Zugangsdaten im Code",
 }
 
 
@@ -154,6 +156,7 @@ def javascript(base, files):
 
 def python(base, files):
     conf = read(base, files, r"^(pyproject\.toml|setup\.(cfg|py)|tox\.ini|Pipfile|requirements[^/]*\.txt|requirements/.*\.txt)$")
+    conf = re.sub(r"(?m)(^|[ \t])#.*", "", conf)  # ein Werkzeug im Kommentar ist noch keines des Projekts
     gates = []
 
     def uses(tool, *configs):
@@ -235,6 +238,11 @@ def other(root, files):
     if files:  # läuft immer. `--config auto` ginge nur mit Metriken, p/gitleaks findet Zugangsdaten
         run = "semgrep scan --quiet --error --metrics off --exclude .yaah --config p/default --config p/gitleaks" + (f" --config {rules}" if rules else "")
         gates.append(gate("semgrep", run, "final", missing=is_missing(run, path)))
+        # Vor jedem Commit, sonst bleiben Zugangsdaten in der Historie. Kommentare und Testordner verstecken sie nicht,
+        # und --vim nennt nur die Stelle, denn die Ausgabe landet in tasks.json. `--x-…` kennt nur das eigene semgrep sicher.
+        run = shlex.quote(str(SEMGREP)) + (" scan --quiet --error --metrics off --vim --disable-nosem --x-ignore-semgrepignore-files"
+                                           " --exclude .yaah --config p/gitleaks")
+        gates.append(gate("secrets", run, missing=not shutil.which("semgrep", path=str(SEMGREP.parent))))
     add(docker or match(r"\.tf$"), "iac", "trivy config . --exit-code 1 --severity HIGH,CRITICAL", "final")
     return gates
 
@@ -264,7 +272,7 @@ def per_project(root, files, markers, find):
             continue
         prefix = "" if d == "." else d + "/"
         found = find(root / d, [f[len(prefix):] for f in files if f.startswith(prefix)])
-        if found:
+        if any(not g["name"].endswith(":audit") for g in found):  # ein Audit sagt nichts über Tests und Linter darunter
             covered.append(d)
         for g in found:
             gates.append({**g, "cwd": d, "name": g["name"] if d == "." else f"{d}:{g['name']}"})

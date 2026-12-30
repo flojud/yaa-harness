@@ -92,7 +92,7 @@ Prüfung: automatisch
 ```
 
 - `semgrep`: Regeln ohne `id`, `message` und `severity`. Für reinen Text `"languages": ["regex"]` mit `pattern-regex`, Einrückung darin als `[ \t]*`, denn `\s*` läuft über Zeilen. `bad` enthält jede Umgehung aus der Regel als eigenes Beispiel, `good` den erlaubten Weg und die Ausnahme. Die Pfade zählen dabei mit.
-- `packages`: die vollständige Liste direkter Abhängigkeiten. `"7"` erlaubt 7.x, `"7.2"` nur 7.2.x, `"*"` jede Version. Alles andere ist ein Verstoß.
+- `packages`: die vollständige Liste direkter Abhängigkeiten. `"7"` erlaubt 7.x, `"7.2"` nur 7.2.x, `"*"` jede Version. Alles andere ist ein Verstoß, auch `^7.2.0` bei `"7.2"` und jede Abhängigkeit aus Git, von einer URL oder über einen Alias.
 - `absent`: Dateien, die es nicht geben darf. `frozen`: vorhandene Dateien, die kein Lauf ändert.
 - `command`: ein Befehl des Projekts, dessen Exit-Code entscheidet. Er läuft vor Review und Abnahme.
 

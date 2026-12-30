@@ -112,7 +112,8 @@ So werden die Regeln durchgesetzt:
 - **Pflicht:** Ohne Tests ist jeder Task rot. Was vor dem Lauf rot ist, wird zum ersten Task. Ein einmal erkanntes Gate gilt bis zum Ende, auch wenn seine Config verschwindet. Nur `optional` markierte entfallen, wenn sie schon vorher rot sind.
 - **Eskalation:** zwei Versuche mit Sonnet, zwei mit Opus, dann `blocked` mit dem letzten Stand im Stash. Unabhängige Tasks laufen weiter.
 - **Simplify** läuft vor den Abschluss-Gates, damit sie und das Review den vereinfachten Code sehen. Scheitert eine Vereinfachung, hält das nichts auf.
-- **Code review** prüft nur, was seit dem letzten Review dazukam. Die Regeln liefert `ocr delegate rule` ohne API-Key.
+- **Code review** prüft nur, was seit dem letzten Review dazukam. Die Regeln liefert `ocr delegate rule` ohne API-Key. Endet der letzte Durchgang ohne gültiges Urteil, wird nicht gemergt.
+- **Zugangsdaten** sucht ein eigenes Gate nach jedem Task: Was einmal committet ist, bleibt in der Historie. Es nennt nur die Stelle, denn Fehlerausgaben landen in `tasks.json`.
 - **Audit** ändert keinen Code, es führt `.yaah/memory/audit.md` als Vorschlagsliste fort. Was der Nutzer dort mit `bleibt:` markiert, kommt nicht wieder.
 - **Branch:** Gearbeitet wird auf `yaah/<slug>`, jeder Lauf endet auf dem Ausgangsbranch. Gemergt wird nur nach `abgenommen` und nur per Fast-Forward, gepusht nie.
 - **Werkzeuge** des Projekts gehen vor. Eigene stehen in `package.json` und `requirements.in`, installiert werden sie von `scripts/install.py`: bei `init`, beim Sitzungsstart in Projekten mit `.yaah/` und vor jedem Lauf. Nach einem Versionswechsel in `package.json`: `npm install --package-lock-only --ignore-scripts`. Sie sind `devDependencies` und die Lockdatei heißt `npm-shrinkwrap.json`, den Grund nennt der Kopf von `install.py`.
