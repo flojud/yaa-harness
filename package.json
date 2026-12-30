@@ -1,8 +1,10 @@
 {
   "name": "yaah",
+  "version": "0.2.0",
   "private": true,
-  "description": "Prüfwerkzeuge des Plugins, installiert von scripts/install.py",
-  "dependencies": {
+  "description": "Einstieg für OpenCode und Prüfwerkzeuge, installiert von scripts/install.py",
+  "exports": "./opencode.mjs",
+  "devDependencies": {
     "@alibaba-group/open-code-review": "1.15.4",
     "eslint": "10.17.0",
     "eslint-plugin-jsx-a11y": "6.10.2",

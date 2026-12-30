@@ -1,10 +1,10 @@
 # yaah – Yet Another Agent Harness
 
-yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code). Du legst einmal fest, was in deinem Projekt gilt. Danach beschreibst du ein Feature, und Agents planen es, bauen es, prüfen es und mergen es in deinen Branch, ohne Rückfragen.
+yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code) und [OpenCode](https://opencode.ai) ab Version 2. Du legst einmal fest, was in deinem Projekt gilt. Danach beschreibst du ein Feature, und Agents planen es, bauen es, prüfen es und mergen es in deinen Branch, ohne Rückfragen.
 
 **Harness > Modell:** Klare Specs, harte Gates und sauberer Kontext bringen mehr als das nächste größere Modell. Ob etwas fertig ist, entscheidet deshalb kein Agent, sondern der Exit-Code deiner Tests, Linter und Regeln.
 
-> **Früher Stand (0.1.0).** Alle drei Phasen liefen an einem kleinen Python-Projekt echt durch. Neuere Teile wie die geprüften Regeln in `plan` und `implement`, das Vereinfachen und die Checklisten sind bisher nur durch automatische Tests abgesichert.
+> **Früher Stand (0.2.0).** Alle drei Phasen liefen in Claude Code an einem kleinen Python-Projekt echt durch. In OpenCode lief `implement` mit einem kleinen lokalen Modell (GPT-OSS 20B) an einem Mini-Task echt durch, `init` und `plan` bisher nur mit nachgestellten Modellantworten. Neuere Teile wie die geprüften Regeln in `plan` und `implement`, das Vereinfachen und die Checklisten sind bisher nur durch automatische Tests abgesichert.
 
 ## Die drei Befehle
 
@@ -18,11 +18,12 @@ yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code). Du legst
 
 Du brauchst:
 
-- Claude Code (getestet mit 2.1.358) auf macOS oder Linux, unter Windows über WSL
+- macOS oder Linux, unter Windows WSL
+- Claude Code (getestet mit 2.1.358) oder OpenCode ab 2.5.1 (getestet mit 2.5.1 und 2.7.0)
 - Git, Python 3.11 oder neuer und Node.js 22 (ab 22.18) oder ab 24, mit npm
 - rund 600 MB Platz für die Prüfwerkzeuge
 
-In Claude Code:
+### Claude Code
 
 ```
 /plugin marketplace add flojud/yaa-harness
@@ -30,14 +31,39 @@ In Claude Code:
 /reload-plugins
 ```
 
-Claude Code meldet dabei, dass Pakete nicht installiert wurden. Das ist in Ordnung, `/yaah:init` holt sie nach.
-
 Aktualisieren und entfernen geht im Terminal:
 
 ```bash
 claude plugin update yaah@yaah
 claude plugin uninstall yaah@yaah
 ```
+
+### OpenCode
+
+Im Terminal, danach OpenCode neu starten:
+
+```bash
+opencode plugin add github:flojud/yaa-harness
+```
+
+Die Befehle heißen genauso und arbeiten mit denselben Dateien, du kannst also zwischen beiden Programmen wechseln. Unterschiede:
+
+- **`/yaah:init` braucht OpenCode 2.7.0.** Ältere Fassungen zeigen die Frage nicht an, mit der du die Governance ratifizierst. `/yaah:plan` und `/yaah:implement` laufen ab 2.5.1.
+- **Modelle:** Alle Agents nehmen das Modell deiner Sitzung. Willst du sie aufteilen, ordne den drei Stufen in `opencode.json` Modelle zu, jede ist freiwillig. `complex` schreibt Pläne und urteilt, `mid` setzt um, `low` prüft die Planung. Scheitert `mid` zweimal an einem Task, übernimmt `complex`.
+
+  ```json
+  {
+    "plugins": [
+      {
+        "package": "github:flojud/yaa-harness",
+        "options": { "models": { "complex": "anbieter/modell", "mid": "anbieter/modell", "low": "anbieter/modell" } }
+      }
+    ]
+  }
+  ```
+
+- **Abbrechen:** Esc hält Agent und Prüfungen sofort an. Der Stand bleibt erhalten, `/yaah:implement` macht weiter.
+- **Zusehen:** Die Agents stehen im Reiter „Subagents“, ihr Titel nennt Task und Versuch.
 
 ## Beispiel
 
@@ -97,7 +123,7 @@ Gearbeitet wird auf dem Branch `yaah/einkaufsliste`. Am Ende steht eines von dre
 - **nicht abgenommen:** Der Abnahme fehlt nach drei Runden noch etwas. Der Branch bleibt liegen.
 - **unvollständig:** Einzelne Tasks sind gescheitert, der Bericht nennt den Grund. Der Branch bleibt liegen.
 
-Ein neuer Aufruf setzt einen liegen gebliebenen Branch fort. Willst du mittendrin abbrechen, sag es Claude.
+Ein neuer Aufruf setzt einen liegen gebliebenen Branch fort. Willst du mittendrin abbrechen, sag es Claude, in OpenCode reicht Esc.
 
 ## Was geprüft wird
 
@@ -111,7 +137,7 @@ JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein
 ## Gut zu wissen
 
 - **Sauber starten:** `/yaah:implement` verlangt, dass du eigene Änderungen vorher committest oder stashst.
-- **Freigaben:** `/yaah:init` bietet an, übliche Befehle in `.claude/settings.json` freizugeben, damit Agents nicht bei jedem nachfragen. Sie führen dann eigenen Code auf deinem Rechner aus. `git push`, Veröffentlichen und `rm` sind nicht dabei.
+- **Freigaben in Claude Code:** `/yaah:init` bietet an, übliche Befehle in `.claude/settings.json` freizugeben, damit Agents nicht bei jedem nachfragen. Sie führen dann eigenen Code auf deinem Rechner aus. `git push`, Veröffentlichen und `rm` sind nicht dabei.
 - **Kein Push:** yaah committet und mergt nur lokal.
 - **Verbrauch:** Ein Lauf startet viele Agents, mehrere davon mit Opus. Fang mit einem kleinen Feature an.
 - **Netz:** semgrep lädt seine Regeln, und die Audits fragen Paketnamen und Versionen bei npm und PyPI ab. Eigene Server hat yaah nicht.
@@ -123,6 +149,7 @@ JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein
 git clone https://github.com/flojud/yaa-harness
 claude --plugin-dir ./yaa-harness        # im Projekt, in dem du es ausprobieren willst
 python3 -B scripts/test_gate.py          # Tests, im Ordner yaa-harness
+node --test scripts/test_opencode.mjs    # Tests für OpenCode
 ```
 
 Aufbau und Entscheidungen stehen in [AGENTS.md](AGENTS.md).

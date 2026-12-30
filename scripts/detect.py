@@ -143,7 +143,8 @@ def javascript(base, files):
     pick("dead-code", ["knip"], ("knip" in deps, "knip"), stage="final")
     # Yarn 1 fehlt: Sein Exit-Code unterscheidet nicht nach Schwere.
     pick("audit", [], (pm == "yarn" and (base / ".yarnrc.yml").exists(), "yarn npm audit --severity high"),
-         (pm != "yarn" and (pm != "npm" or (base / "package-lock.json").exists()), f"{pm} audit --audit-level=high"),
+         (pm != "yarn" and (pm != "npm" or any((base / f).exists() for f in ("package-lock.json", "npm-shrinkwrap.json"))),
+          f"{pm} audit --audit-level=high"),
          stage="final")
     # Ohne `thresholds.break` endet Stryker immer mit 0.
     pick("mutation", [], ("@stryker-mutator/core" in deps and re.search(

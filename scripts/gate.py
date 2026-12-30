@@ -29,7 +29,7 @@ from rules import Broken, load as load_checks, problems
 
 MODELS = ["sonnet", "opus"]
 TRIES = 2  # Gate-Versuche pro Modell
-MAX_STARTS = 4  # Subagents pro Task, falls einer ohne Gate-Ergebnis endet
+MAX_STARTS = 4  # Subagents pro Task oder Schritt, falls einer ohne Ergebnis endet
 MAX_ROUNDS = 3  # Runden acceptance und Durchgänge code review
 PLUGIN = Path(__file__).parent.parent
 OUTSIDE = ["--", ".", ":(exclude).yaah"]
@@ -43,6 +43,8 @@ SETUP = [".claude/settings.json", ".claude/CLAUDE.md", "CLAUDE.md", "AGENTS.md"]
 
 ROOT = Path()
 RUN = Path()
+# Aus einem Hintergrundprozess gestartet erbt Python sonst „SIGINT ignorieren“, und ein Abbruch bliebe wirkungslos.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def git(*args):
@@ -162,9 +164,11 @@ def run_gate(gate, limit=3000):
                              stderr=subprocess.STDOUT, start_new_session=True, env=env)
         try:
             code = p.wait(gate["timeout"])
-        except subprocess.TimeoutExpired:
+        except BaseException as e:  # auch bei Abbruch: In eigener Gruppe überlebt das Gate sonst dieses Skript
             os.killpg(p.pid, signal.SIGKILL)
             p.wait()
+            if not isinstance(e, subprocess.TimeoutExpired):
+                raise
             code = "Timeout"
         out.seek(0)
         return code, out.read().decode(errors="replace")[-limit:]
@@ -393,7 +397,21 @@ def new_id(prefix, tasks):
     return f"{prefix}{n}"
 
 
+def issue(run, name, action):
+    """Merkt sich den Schritt. Endet er ohne Urteil, etwa nach einem Abbruch, gibt `next` ihn noch einmal aus."""
+    run["current"], run["step"] = name, {"name": name, "starts": 1, "action": action}
+    save(run)
+    return action
+
+
 def next_action(run):
+    step = run.get("step")
+    if step and run["current"] == step["name"]:
+        step["starts"] += 1
+        if step["starts"] <= MAX_STARTS:
+            save(run)
+            return step["action"]
+        run["current"] = None
     tasks, state = run["tasks"], {t["id"]: t for t in run["tasks"]}
     lost = True
     while lost:
@@ -431,11 +449,11 @@ def next_action(run):
     # Vor den teuren Abschluss-Gates und dem Code-Review, damit beide den vereinfachten Code sehen.
     files = changed_files(run["base"])
     if files and not run.get("simplified"):
-        run["simplified"], run["current"], run["files"] = True, "simplify", files
-        save(run)
-        return {"action": "simplify", "agent": "yaah:simplifier",
-                "prompt": f"Schritt simplify. Prüfe `git diff {run['base']} HEAD`, Befunde kommen in {path}/tasks.json. "
-                          f"Stories und Architektur liegen im selben Ordner. Dateien:\n" + "\n".join(f"- {f}" for f in files)}
+        run["simplified"], run["files"] = True, files
+        return issue(run, "simplify", {
+            "action": "simplify", "agent": "yaah:simplifier",
+            "prompt": f"Schritt simplify. Prüfe `git diff {run['base']} HEAD`, Befunde kommen in {path}/tasks.json. "
+                      f"Stories und Architektur liegen im selben Ordner. Dateien:\n" + "\n".join(f"- {f}" for f in files)})
     # Sind die Abschluss-Gates einmal aufgegeben, folgt nur noch die Abnahme.
     given_up = any(t.get("final") and t["status"] == "blocked" for t in tasks)
     if not run["final_ok"] and not given_up and any(g["stage"] == "final" for g in active_gates(run, True)):
@@ -445,29 +463,28 @@ def next_action(run):
     if run["accepted"]:
         if run.get("audited"):
             return finish(run)
-        run["audited"], run["current"] = True, "audit"
-        save(run)
-        return {"action": "audit", "agent": "yaah:simplifier",
-                "prompt": f"Schritt audit. Prüfe das ganze Repo und schreibe das Ergebnis nach {AUDIT}."}
+        run["audited"] = True
+        return issue(run, "audit", {
+            "action": "audit", "agent": "yaah:simplifier",
+            "prompt": f"Schritt audit. Prüfe das ganze Repo und schreibe das Ergebnis nach {AUDIT}."})
     # Nur was seit dem letzten Review dazukam. Danach folgt die Abnahme, sie sieht also auch die Korrekturen.
     files = changed_files(run["review_from"])
     if files and run["reviews"] < MAX_ROUNDS:
         run["reviews"] += 1
-        run["current"], run["files"] = "review", files
+        run["files"] = files
         guide = write_guide(run)
-        save(run)
-        return {"action": "code-review", "agent": "yaah:code-reviewer",
-                "prompt": f"Durchgang {run['reviews']} von {MAX_ROUNDS}. Prüfe `git diff {run['review_from']} HEAD`. "
-                          f"Dateien und Regeln stehen in {guide}, Befunde kommen in {path}/tasks.json."}
+        return issue(run, "review", {
+            "action": "code-review", "agent": "yaah:code-reviewer",
+            "prompt": f"Durchgang {run['reviews']} von {MAX_ROUNDS}. Prüfe `git diff {run['review_from']} HEAD`. "
+                      f"Dateien und Regeln stehen in {guide}, Befunde kommen in {path}/tasks.json."})
     if run["rounds"] >= MAX_ROUNDS:
         return finish(run)
     run["rounds"] += 1
-    run["current"] = "acceptance"
-    save(run)
-    return {"action": "acceptance", "agent": "yaah:product-owner",
-            "prompt": f"Schritt acceptance, Runde {run['rounds']} von {MAX_ROUNDS}, für {path}. "
-                      f"Der Lauf begann bei Commit {run['base']}."
-                      + (" Die Abschluss-Gates sind rot und aufgegeben, siehe tasks.json." if given_up else "")}
+    return issue(run, "acceptance", {
+        "action": "acceptance", "agent": "yaah:product-owner",
+        "prompt": f"Schritt acceptance, Runde {run['rounds']} von {MAX_ROUNDS}, für {path}. "
+                  f"Der Lauf begann bei Commit {run['base']}."
+                  + (" Die Abschluss-Gates sind rot und aufgegeben, siehe tasks.json." if given_up else "")})
 
 
 def changed_files(since):

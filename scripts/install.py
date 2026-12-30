@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Installiert die Prüfwerkzeuge des Plugins.
 
-package.json und package-lock.json: ESLint und Open Code Review. Claude Code installiert sie nicht mit dem Plugin, weil
-package.json `overrides` braucht: eslint-plugin-jsx-a11y lässt ESLint 10 noch nicht zu. Für Python dasselbe noch einmal:
+package.json und npm-shrinkwrap.json: ESLint und Open Code Review. Als `devDependencies`, denn sonst installieren Claude Code
+und OpenCode sie mit dem Plugin, jedes auf seine Art. Die Lockdatei heißt nicht package-lock.json, weil npm die weglässt, wenn
+OpenCode das Plugin aus Git holt. `overrides`: eslint-plugin-jsx-a11y lässt ESLint 10 noch nicht zu. Für Python dasselbe:
 
     requirements.in    entspricht package.json: die Werkzeuge, die wir wollen
-    requirements.txt   entspricht package-lock.json: alle Pakete mit Version und Prüfsumme
+    requirements.txt   entspricht npm-shrinkwrap.json: alle Pakete mit Version und Prüfsumme
     .tools/            entspricht node_modules: der Ort der Installation
 
 Gehört zu /yaah:init. Danach hält ein Hook beim Sitzungsstart die Werkzeuge aktuell (--hook), aber nur in Projekten
@@ -38,7 +39,7 @@ def node_ready():
             return json.loads((PLUGIN / "node_modules" / name / "package.json").read_text())["version"]
         except (OSError, ValueError):
             return None
-    wanted = json.loads((PLUGIN / "package.json").read_text())["dependencies"]
+    wanted = json.loads((PLUGIN / "package.json").read_text())["devDependencies"]
     return not shutil.which("npm") or all(version(name) == v for name, v in wanted.items())  # ohne npm nichts zu tun
 
 
@@ -77,7 +78,7 @@ def install():
     with open(LOCK) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # zwei Sitzungen gleichzeitig: die zweite wartet
         errors = [python_ready() or install_python(),
-                  node_ready() or run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"])]
+                  node_ready() or run(["npm", "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"])]
     return "\n".join(e for e in errors if e and e is not True)
 
 

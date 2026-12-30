@@ -3,9 +3,11 @@ import atexit
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -583,6 +585,59 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.dev(), 0)
         self.assertIn("T1", self.next()["prompt"])
 
+    def test_abbruch_wiederholt_den_schritt(self):
+        def again(skip=False):
+            first = self.next(skip)
+            self.write_tasks([])  # was ein abgebrochener Agent hinterlässt
+            self.assertEqual(self.next(skip), first)
+            return first["action"]
+        self.setup_run([task("T1")])
+        self.assertEqual(again(), "develop")
+        self.write(a="1")
+        self.assertEqual(self.dev(), 0)
+        steps = []
+        while (step := self.next(skip=False))["action"] != "done":
+            self.assertEqual(again(), step["action"])
+            steps.append(step["action"])
+            answer = step["prompt"] + "\n- a"
+            if step["action"] == "simplify":
+                self.assertEqual(self.simplify(answer + "\nSIMPLIFY: ok"), 0)
+            elif step["action"] == "code-review":
+                self.assertEqual(self.review(answer + "\nREVIEW: ok"), 0)
+            elif step["action"] == "acceptance":
+                self.assertEqual(self.accept("ABNAHME: ok"), 0)
+            else:
+                (self.root / gate.AUDIT).write_text("# Audit\nNichts.\n")
+                self.assertEqual(self.simplify("Nichts."), 0)
+        self.assertEqual(steps, ["simplify", "code-review", "acceptance", "audit"])
+        self.assertEqual((step["result"], step["reviews"], step["rounds"]), ("abgenommen", 1, 1))
+
+    def test_schritt_ohne_urteil_endet_irgendwann(self):
+        self.setup_run([task("T1")])
+        self.next()
+        self.write(a="1")
+        self.dev()
+        actions = []
+        while (step := self.next(skip=False))["action"] != "done":
+            actions.append(step["action"])
+            self.assertLess(len(actions), 40)
+        self.assertEqual(actions.count("simplify"), gate.MAX_STARTS)
+        self.assertEqual(step["result"], "nicht abgenommen")
+
+    def test_abbruch_beendet_das_gate(self):
+        self.write(Makefile="test:\n\t@trap '' INT TERM; echo $$$$ > pid; while :; do /bin/sleep 1; done\n")
+        # Ein im Hintergrund gestarteter Server vererbt „SIGINT ignorieren“.
+        p = subprocess.Popen([sys.executable, GATE, "check"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        pid = self.root / "pid"
+        while not (pid.exists() and pid.read_text().strip()):
+            self.assertIsNone(p.poll())
+            time.sleep(0.05)
+        p.send_signal(signal.SIGINT)
+        p.wait(3)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
     def test_timeout(self):
         gate.ROOT = self.root
         slow = {"name": "x", "run": "sleep 30", "cwd": ".", "timeout": 0.2}
@@ -784,6 +839,11 @@ class DetectTest(unittest.TestCase):
             "pnpm-lock.yaml": "", "eslint.config.js": "", "tsconfig.json": "{}", "src/a.test.ts": ""}), {
             "js:lint": "eslint . --max-warnings 0", "js:types": "pnpm run typecheck", "js:test": "vitest run",
             "js:build": "pnpm run build", "js:audit": "pnpm audit --audit-level=high"})
+
+    def test_npm_audit_braucht_eine_lockdatei(self):
+        for lock in ("package-lock.json", "npm-shrinkwrap.json"):
+            self.assertEqual(self.detect(**{"package.json": "{}", lock: "{}"}), {"js:audit": "npm audit --audit-level=high"})
+        self.assertEqual(self.detect(**{"package.json": "{}"}), {})
 
     def test_project_references(self):
         gates = self.detect(**{"package.json": {"devDependencies": {"typescript": "5"}},
