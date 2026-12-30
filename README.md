@@ -145,14 +145,7 @@ JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein
 
 ## Mitentwickeln
 
-```bash
-git clone https://github.com/flojud/yaa-harness
-claude --plugin-dir ./yaa-harness        # im Projekt, in dem du es ausprobieren willst
-python3 -B scripts/test_gate.py          # Tests, im Ordner yaa-harness
-node --test scripts/test_opencode.mjs    # Tests für OpenCode
-```
-
-Aufbau und Entscheidungen stehen in [AGENTS.md](AGENTS.md).
+Wie du yaah aufsetzt, testest und Änderungen einreichst, steht in [CONTRIBUTING.md](.github/CONTRIBUTING.md), Aufbau und Entscheidungen in [AGENTS.md](AGENTS.md). Sicherheitslücken meldest du bitte [privat](.github/SECURITY.md).
 
 ## Lizenz
 

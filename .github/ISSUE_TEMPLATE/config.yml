@@ -1,0 +1,4 @@
+contact_links:
+  - name: Sicherheitslücke melden
+    url: https://github.com/flojud/yaa-harness/security/advisories/new
+    about: Bitte privat melden, nicht als öffentliches Issue.

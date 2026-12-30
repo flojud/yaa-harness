@@ -1,0 +1,63 @@
+name: Fehler melden
+description: Etwas funktioniert nicht wie beschrieben.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Sicherheitslücken bitte nicht hier, sondern [privat melden](https://github.com/flojud/yaa-harness/security/advisories/new).
+        Issues sind öffentlich: Entferne Zugangsdaten und private Inhalte aus allem, was du einfügst.
+  - type: dropdown
+    id: programm
+    attributes:
+      label: Programm
+      options:
+        - Claude Code
+        - OpenCode
+    validations:
+      required: true
+  - type: input
+    id: versionen
+    attributes:
+      label: Versionen
+      description: yaah, Claude Code oder OpenCode, Betriebssystem
+      placeholder: yaah 0.2.0, OpenCode 2.7.0, macOS 27.2
+    validations:
+      required: true
+  - type: input
+    id: modell
+    attributes:
+      label: Modell
+      description: Nur bei OpenCode oder wenn du das Modell geändert hast
+      placeholder: anbieter/modell
+  - type: dropdown
+    id: befehl
+    attributes:
+      label: Wo tritt es auf?
+      options:
+        - /yaah:init
+        - /yaah:plan
+        - /yaah:implement
+        - Installation oder Update
+        - Woanders
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Was ist passiert, und was hast du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Wie lässt es sich nachstellen?
+      description: Am besten mit einem kleinen Beispielprojekt. Welche Sprache und welche Prüfwerkzeuge nutzt es?
+    validations:
+      required: true
+  - type: textarea
+    id: ausgabe
+    attributes:
+      label: Ausgabe
+      description: Fehlermeldung oder Bericht. Geht es um eine Prüfung, hilft die Ausgabe von `gate.py check`.
+      render: text

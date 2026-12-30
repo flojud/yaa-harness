@@ -1,0 +1,21 @@
+name: Idee vorschlagen
+description: Etwas fehlt oder könnte besser sein.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Welches Problem hast du?
+      description: Beschreibe die Situation, nicht gleich die Lösung.
+    validations:
+      required: true
+  - type: textarea
+    id: vorschlag
+    attributes:
+      label: Was schlägst du vor?
+    validations:
+      required: true
+  - type: textarea
+    id: bisher
+    attributes:
+      label: Wie behilfst du dir bisher?
