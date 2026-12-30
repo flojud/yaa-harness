@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from detect import describe, detect, has_tests, label, list_files, search_path
@@ -33,6 +34,9 @@ MAX_STARTS = 4  # Subagents pro Task oder Schritt, falls einer ohne Ergebnis end
 MAX_ROUNDS = 3  # Runden acceptance und Durchgänge code review
 PLUGIN = Path(__file__).parent.parent
 OUTSIDE = ["--", ".", ":(exclude).yaah"]
+BUSY = 3600  # ponytail: So viele Sekunden nach dem letzten Schritt gilt ein Lauf als aktiv. Reicht das nicht, braucht es ein Lebenszeichen
+JUNK = re.compile(r"(^|/)(node_modules|__pycache__|\.?venv)/")  # gehört nie ins Repo, egal wer es angelegt hat
+SECRETS = re.compile(r"\.env(\.(?!example$)[^/]*)?$", re.I)
 AUDIT = ".yaah/memory/audit.md"
 SURFACE = r"\.(jsx|tsx|vue|svelte|astro|html?|s?css|less)\b"
 CODE = r"\.([cm]?[jt]sx?|vue|svelte|astro|py|go|rs|rb|php|java|kt|cs|swift|sql|sh)\b"
@@ -43,8 +47,10 @@ SETUP = [".claude/settings.json", ".claude/CLAUDE.md", "CLAUDE.md", "AGENTS.md"]
 
 ROOT = Path()
 RUN = Path()
-# Aus einem Hintergrundprozess gestartet erbt Python sonst „SIGINT ignorieren“, und ein Abbruch bliebe wirkungslos.
-signal.signal(signal.SIGINT, signal.default_int_handler)
+# Jeder Abbruch räumt auf, auch ein geschlossenes Terminal. SIGINT steht hier, weil ein Hintergrundprozess sonst
+# „ignorieren“ vererbt.
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, signal.default_int_handler)
 
 
 def git(*args):
@@ -67,8 +73,25 @@ def memory_dir(run):
     return ROOT / ".yaah/memory" / run["slug"]
 
 
+def write_state(path, state):
+    """Tauscht die Datei auf einen Schlag. Halb geschrieben ließe sie jeden Hook abstürzen, und dann blockiert keiner mehr."""
+    new = path.with_suffix(".tmp")
+    new.write_text(json.dumps(state, ensure_ascii=False, indent=2))
+    new.replace(path)
+
+
+def refuse_takeover(path, session, command):
+    """Woran eine andere Sitzung gerade arbeitet, das übernimmt diese nicht."""
+    if path.exists() and time.time() - path.stat().st_mtime < BUSY:
+        state = json.loads(path.read_text())
+        if state["session"] not in (None, session):
+            die(f"An `{state['slug']}` arbeitet gerade eine andere Sitzung oder hat es in der letzten Stunde getan. Mach in der"
+                f" anderen Sitzung weiter. Nur wenn der Nutzer bestätigt, dass dort nichts mehr läuft: `python3 \"{command}\" abort`,"
+                " danach neu starten.")
+
+
 def save(run, result=None):
-    RUN.write_text(json.dumps(run, ensure_ascii=False, indent=2))
+    write_state(RUN, run)
     data = {**({"result": result} if result else {}), "tasks": run["tasks"]}
     (memory_dir(run) / "tasks.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
@@ -164,12 +187,12 @@ def run_gate(gate, limit=3000):
                              stderr=subprocess.STDOUT, start_new_session=True, env=env)
         try:
             code = p.wait(gate["timeout"])
-        except BaseException as e:  # auch bei Abbruch: In eigener Gruppe überlebt das Gate sonst dieses Skript
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-            if not isinstance(e, subprocess.TimeoutExpired):
-                raise
+        except subprocess.TimeoutExpired:
             code = "Timeout"
+        finally:  # In eigener Gruppe überlebt sonst das Gate einen Abbruch und ein Testserver das Gate
+            with suppress(ProcessLookupError, PermissionError):  # macOS meldet eine leere Gruppe manchmal als verboten
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
         out.seek(0)
         return code, out.read().decode(errors="replace")[-limit:]
 
@@ -185,9 +208,18 @@ def active_gates(run, final):
     return [g for n, g in run["gates"].items() if n not in run["ignored"] and (final or g["stage"] == "task")]
 
 
+def litter(since):
+    """Neue Dateien, die beim Prüfen entstanden sind. Sie kämen sonst mit in den Commit. Was ins Repo soll, ist in Git aufgenommen."""
+    files = git("ls-files", "-oz", "--exclude-standard", *OUTSIDE).stdout.split("\0")[:-1]
+    if not (found := [f for f in files if JUNK.search(f) or (ROOT / f).lstat().st_mtime >= since]):
+        return ""
+    return ("Diese Dateien sind beim Prüfen entstanden oder gehören nie ins Repo. Trage sie in .gitignore ein. Soll eine davon"
+            " doch hinein, nimm sie mit `git add` auf:\n" + "\n".join(f"- {f}" for f in found[:20]))
+
+
 def check(gates, show=lambda gate, code, seconds: None):
     """Führt alle Gates aus, nicht nur bis zum ersten Fehler: Versuche sind knapp."""
-    failed = []
+    failed, since = [], time.time() - 0.02  # Linux stempelt Dateien bis zu 10 ms zu früh
     if not has_tests(gates):
         failed.append("Keine Tests erkannt. Lege Tests an, die pytest, unittest, vitest, jest, das Script `test`"
                       " in package.json oder `make test` ausführt.")
@@ -197,6 +229,8 @@ def check(gates, show=lambda gate, code, seconds: None):
         show(gate, code, time.monotonic() - begin)
         if code != 0:
             failed.append(report(gate, code, out))
+    if new := litter(since):
+        failed.append(new)
     return "\n\n".join(failed)
 
 
@@ -279,6 +313,7 @@ def write_checklists(text):
 def start(session, slug=""):
     if git("rev-parse", "HEAD").returncode:
         die("Das Repo braucht mindestens einen Commit")
+    refuse_takeover(RUN, session, Path(__file__))
     here = home = branch()
     if not here:
         die("HEAD liegt auf keinem Branch")
@@ -559,11 +594,16 @@ def give_up(run, task):
 
 # --- Hooks -----------------------------------------------------------------
 
-def guard_governance(event, running):
-    """Nur ein Mensch ändert die Governance: Agents dürfen es nie, die Hauptsession nur mit seiner Zustimmung."""
+def guard_files(event, running):
+    """Zugangsdaten sind für yaah-Agents gesperrt. Die Governance ändert nur ein Mensch: Agents dürfen es nie, die
+    Hauptsession nur mit seiner Zustimmung."""
     new = event["tool_input"]
-    path = Path(event.get("cwd") or ROOT, new.get("file_path") or "").resolve()
-    root = ROOT.resolve()
+    named = Path(event.get("cwd") or ROOT, new.get("file_path") or "")
+    path, root = named.resolve(), ROOT.resolve()
+    if (event.get("agent_type") or "").startswith("yaah:") and (SECRETS.search(str(named)) or SECRETS.search(str(path))):
+        block("Dateien mit Zugangsdaten sind für yaah-Agents gesperrt. Welche Namen es gibt, steht in .env.example.")
+    if event["tool_name"] == "Read":
+        return
     if event.get("agent_type") in ("yaah:product-owner", "yaah:architect") and path.is_relative_to(root) and not path.is_relative_to(root / ".yaah/memory"):
         block("Du schreibst nur unter .yaah/memory/, keinen Code.")
     if path.as_posix().lower().endswith("/" + CHECKS):
@@ -616,6 +656,11 @@ def developer_stopped(run, event):
         save(run)
 
 
+def names(message, file):
+    """Nennt die Antwort genau diese Datei? `data.js` und `src/a.js` nennen `a.js` nicht."""
+    return re.search(rf"(?<![\w./-])(\./)?{re.escape(file)}(?![\w/-]|\.\w)", message.replace(f"{ROOT}/", ""))
+
+
 def judge_stopped(run, event, step, word):
     """Vereinfachung, Code-Review und Abnahme: Alle hängen Tasks an und enden mit einem Urteil, das dazu passen muss."""
     if run["current"] != step:
@@ -636,7 +681,7 @@ def judge_stopped(run, event, step, word):
     verdict = re.findall(rf"^\W*{word}:\W*(ok|offen)\b", message, re.M)
     if verdict[-1:] != [expected]:
         errors.append(f"Letzte Zeile muss zu tasks.json passen. Bei {len(added)} neuen Tasks: `{word}: {expected}`")
-    if step != "acceptance" and (unseen := [f for f in run["files"] if f not in message]):
+    if step != "acceptance" and (unseen := [f for f in run["files"] if not names(message, f)]):
         errors.append("Jede Datei braucht eine Zeile in deiner Antwort. Es fehlen: " + ", ".join(unseen))
     protect_law(run)
     known = json.dumps([t for t in run["tasks"] if t["status"] != "done"] + added)
@@ -680,8 +725,8 @@ def subagent_running(event):
 def hook(event):
     run = json.loads(RUN.read_text()) if RUN.exists() else {}
     running = bool(run) and run["session"] == event.get("session_id")
-    if event.get("tool_name") in ("Edit", "Write"):
-        return guard_governance(event, running)
+    if event.get("tool_name") in ("Read", "Edit", "Write"):
+        return guard_files(event, running)
     if not running:
         return
     name, agent = event["hook_event_name"], event.get("agent_type")

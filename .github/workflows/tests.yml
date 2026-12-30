@@ -1,0 +1,30 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11" # die älteste, die yaah verspricht
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: python3 scripts/install.py
+      - run: .tools/bin/ruff check .
+      - run: python3 -B scripts/test_gate.py
+      - run: node --test scripts/test_opencode.mjs

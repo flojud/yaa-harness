@@ -301,12 +301,78 @@ class GateTest(unittest.TestCase):
         self.setup_run([task("T1")])
         self.next()
         self.write(rest="")
+        os.utime(self.root / ".git/yaah-run.json", (0, 0))  # liegt lange zurück
         r = self.gate("start", "s2")  # neue Sitzung, HEAD liegt noch auf yaah/demo
         self.assertIn("yaah demo unterbrochen", r.stdout, r.stderr)
         self.assertFalse((self.root / "rest").exists())
         self.gate("abort")
         self.assertEqual(self.branch(), "develop")
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_zweite_sitzung_uebernimmt_keinen_laufenden_lauf(self):
+        self.setup_run([task("T1")])
+        self.next()
+        self.write(halb="")
+        r = self.gate("start", "s2")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("anderen Sitzung", r.stderr)
+        self.assertTrue((self.root / "halb").exists())
+        self.assertEqual(self.dev(), 0)
+        self.assertEqual(self.gate("start", "s1").returncode, 0)  # dieselbe Sitzung setzt fort
+
+    def test_zustand_uebersteht_einen_abbruch(self):
+        state = self.root / "zustand.json"
+        gate.write_state(state, {"a": 1})
+
+        def crash(path, text):
+            with path.open("w") as f:
+                f.write(text[:3])
+            raise KeyboardInterrupt
+
+        with mock.patch.object(Path, "write_text", crash), self.assertRaises(KeyboardInterrupt):
+            gate.write_state(state, {"a": 2})
+        self.assertEqual(json.loads(state.read_text()), {"a": 1})
+
+    def test_erzeugte_dateien_kommen_nicht_in_den_commit(self):
+        self.setup_run([task("T1")], make="test:\n\t@echo x > bericht.html; echo x > schema.txt\n")
+        self.next()
+        (self.root / "node_modules").mkdir()
+        self.write(**{"a.txt": "neu", "bericht.html": "stammt schon aus einem Probelauf", "node_modules/x": ""})
+        self.assertEqual(self.dev(), 2)
+        error = self.tasks()[0]["error"]
+        for name in ("bericht.html", "schema.txt", "node_modules/x"):
+            self.assertIn(f"- {name}", error)
+        self.assertNotIn("- a.txt", error)
+        self.assertIn("- bericht.html", self.gate("check").stderr)  # der Agent sieht es schon vorab
+        self.write(**{".gitignore": "bericht.html\nnode_modules/\n"})
+        self.git("add", "schema.txt")  # soll ins Repo
+        self.assertEqual(self.dev(), 0)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD", "--", ".", ":!.yaah").split(), [".gitignore", "a.txt", "schema.txt"])
+
+    def test_dateien_mit_zugangsdaten_sind_gesperrt(self):
+        def access(tool, path, agent="yaah:developer"):
+            return self.hook("PreToolUse", session_id="fremd", agent_id="a", agent_type=agent, tool_name=tool,
+                             cwd=str(self.root), tool_input={"file_path": path})
+        (self.root / "notiz").symlink_to(".env")
+        (self.root / "verweis.env").symlink_to("geheim.txt")
+        for path in (".env", "app/.env.local", "prod.env", "notiz", "verweis.env", str(self.root / ".ENV")):
+            self.assertEqual([access(t, path) for t in ("Read", "Write", "Edit")], [2, 2, 2], path)
+        self.assertEqual([access("Read", p) for p in (".env.example", "env.py", ".environment")], [0, 0, 0])
+        self.assertEqual(access("Read", ".env", agent="Explore"), 0)
+        self.assertEqual(self.plan("hook", stdin=json.dumps({"hook_event_name": "PreToolUse", "session_id": "x", "tool_name": "Read",
+                                                             "tool_input": {"file_path": ".env"}})).returncode, 0)
+        hooks = json.loads((Path(__file__).parent.parent / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
+        self.assertIn(("Read", "Read(*.env*)"), [(g["matcher"], h.get("if")) for g in hooks for h in g["hooks"]])
+
+    def test_review_nennt_jede_datei(self):
+        self.setup_run([task("T1")])
+        self.next()
+        (self.root / "src").mkdir()
+        self.write(**{"a.js": "", "data.js": "", "src/a.js": ""})
+        self.dev()
+        self.next()
+        self.assertEqual(self.review("data.js, src/a.js, a.js.map geprüft\nREVIEW: ok"), 2)
+        self.assertEqual(self.review(f"- `./a.js`: ok\n- {self.root}/src/a.js ok\nZuletzt data.js.\nREVIEW: ok"), 0)
 
     def test_fehlstart_laesst_keinen_branch(self):
         self.setup_run([task("T1", "T2"), task("T2", "T1")], start=False)
@@ -658,18 +724,28 @@ class GateTest(unittest.TestCase):
         self.assertEqual(step["result"], "ohne Code-Review")
 
     def test_abbruch_beendet_das_gate(self):
-        self.write(Makefile="test:\n\t@trap '' INT TERM; echo $$$$ > pid; while :; do /bin/sleep 1; done\n")
-        # Ein im Hintergrund gestarteter Server vererbt „SIGINT ignorieren“.
-        p = subprocess.Popen([sys.executable, GATE, "check"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        self.write(Makefile="test:\n\t@trap '' INT TERM HUP; echo $$$$ > pid; while :; do /bin/sleep 1; done\n")
         pid = self.root / "pid"
-        while not (pid.exists() and pid.read_text().strip()):
-            self.assertIsNone(p.poll())
-            time.sleep(0.05)
-        p.send_signal(signal.SIGINT)
-        p.wait(3)
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            pid.unlink(missing_ok=True)
+            # Ein im Hintergrund gestarteter Server vererbt „SIGINT ignorieren“.
+            p = subprocess.Popen([sys.executable, GATE, "check"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+            while not (pid.exists() and pid.read_text().strip()):
+                self.assertIsNone(p.poll())
+                time.sleep(0.05)
+            p.send_signal(sig)
+            p.wait(3)
+            with self.assertRaises(ProcessLookupError, msg=sig):
+                os.kill(int(pid.read_text()), 0)
+
+    def test_gate_hinterlaesst_keinen_prozess(self):
+        gate.ROOT = self.root
+        self.assertEqual(gate.run_gate({"name": "x", "run": "sleep 30 & echo $! > pid", "cwd": ".", "timeout": 9})[0], 0)
         with self.assertRaises(ProcessLookupError):
-            os.kill(int(pid.read_text()), 0)
+            for _ in range(60):  # bis das System den beendeten Prozess abgeräumt hat
+                os.kill(int((self.root / "pid").read_text()), 0)
+                time.sleep(0.05)
 
     def test_timeout(self):
         gate.ROOT = self.root
@@ -849,6 +925,17 @@ class PlanTest(unittest.TestCase):
         self.assertIn("request.md", self.start(request=" ").stderr)
         self.write(**{f"{MEMORY}/tasks.json": "{}"})
         self.assertIn("gibt es schon", self.start().stderr)
+
+    def test_zweite_sitzung_beendet_keine_laufende_planung(self):
+        self.start()
+        other = self.root / ".yaah/memory/zwei"
+        other.mkdir()
+        (other / "request.md").write_text("Etwas anderes.")
+        self.assertIn("anderen Sitzung", self.plan("start", "s2", "zwei").stderr)
+        self.assertEqual(self.next()["action"], "user stories")
+        self.assertEqual(self.plan("start", "s1", "zwei").returncode, 0)
+
+    def test_start_neben_einem_lauf(self):
         self.git("switch", "-qc", "yaah/x")
         self.assertIn("noch offen", self.start().stderr)
 

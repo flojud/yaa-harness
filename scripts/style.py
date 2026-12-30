@@ -42,7 +42,7 @@ def run(cmd, root):
     try:
         return json.loads(r.stdout)
     except ValueError:
-        raise Broken(f"{Path(cmd[0]).name} lieferte kein Ergebnis:\n{(r.stderr or r.stdout)[-1500:]}")
+        raise Broken(f"{Path(cmd[0]).name} lieferte kein Ergebnis:\n{(r.stderr or r.stdout)[-1500:]}") from None
 
 
 def eslint(tool, root, files):

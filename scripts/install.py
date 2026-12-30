@@ -5,7 +5,8 @@ package.json und npm-shrinkwrap.json: ESLint und Open Code Review. Als `devDepen
 und OpenCode sie mit dem Plugin, jedes auf seine Art. Die Lockdatei heißt nicht package-lock.json, weil npm die weglässt, wenn
 OpenCode das Plugin aus Git holt. `overrides`: eslint-plugin-jsx-a11y lässt ESLint 10 noch nicht zu. Für Python dasselbe:
 
-    requirements.in    entspricht package.json: die Werkzeuge, die wir wollen
+    requirements.in    entspricht package.json: die Werkzeuge, die wir wollen. Gibt es eines für ein System nicht fertig,
+                       braucht es dort eine Bedingung, sonst scheitert die ganze Installation
     requirements.txt   entspricht npm-shrinkwrap.json: alle Pakete mit Version und Prüfsumme
     .tools/            entspricht node_modules: der Ort der Installation
 

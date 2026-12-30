@@ -1,0 +1,2 @@
+# Für yaah selbst gelten dieselben Regeln wie für Projekte ohne eigenen Linter.
+extend = "conventions/ruff.toml"

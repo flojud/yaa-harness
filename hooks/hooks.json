@@ -62,6 +62,21 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Read(*.env*)",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py",
+              "hook"
+            ],
+            "timeout": 30
+          }
+        ]
       }
     ]
   }

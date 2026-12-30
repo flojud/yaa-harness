@@ -1,6 +1,6 @@
 {
   "name": "yaah",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Einstieg für OpenCode und Prüfwerkzeuge, installiert von scripts/install.py",
   "exports": "./opencode.mjs",

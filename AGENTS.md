@@ -12,7 +12,7 @@ Anleitung für Claude Code und andere Coding-Agents in diesem Repository.
 
 ```bash
 python3 -B scripts/test_gate.py          # Tests
-node --test scripts/test_opencode.mjs    # Tests für opencode.mjs
+node --test scripts/test_opencode.mjs    # Tests für opencode.mjs, beide laufen auch in .github/workflows/tests.yml
 python3 -B scripts/detect.py <repo>       # zeigt an, welche Prüfungen laufen würden
 python3 -B scripts/gate.py check          # führt sie aus, im Zielprojekt aufrufen
 python3 -B scripts/rules.py check         # prüft die Regeln der Governance, im Zielprojekt aufrufen
@@ -113,7 +113,9 @@ So werden die Regeln durchgesetzt:
 - **Eskalation:** zwei Versuche mit Sonnet, zwei mit Opus, dann `blocked` mit dem letzten Stand im Stash. Unabhängige Tasks laufen weiter.
 - **Simplify** läuft vor den Abschluss-Gates, damit sie und das Review den vereinfachten Code sehen. Scheitert eine Vereinfachung, hält das nichts auf.
 - **Code review** prüft nur, was seit dem letzten Review dazukam. Die Regeln liefert `ocr delegate rule` ohne API-Key. Endet der letzte Durchgang ohne gültiges Urteil, wird nicht gemergt.
-- **Zugangsdaten** sucht ein eigenes Gate nach jedem Task: Was einmal committet ist, bleibt in der Historie. Es nennt nur die Stelle, denn Fehlerausgaben landen in `tasks.json`.
+- **Zugangsdaten** sucht ein eigenes Gate nach jedem Task: Was einmal committet ist, bleibt in der Historie. Es nennt nur die Stelle, denn Fehlerausgaben landen in `tasks.json`. `.env`-Dateien sind für `yaah:`-Agents gesperrt, über Bash fängt das nichts ab.
+- **Erzeugte Dateien:** Was die Gates selbst schreiben, ist rot, bis es in `.gitignore` steht oder mit `git add` aufgenommen ist. Ein Vergleich davor und danach reicht nicht, denn der `developer` lässt die Gates schon vorab laufen.
+- **Eine Sitzung pro Lauf:** Wer in der letzten Stunde aktiv war, behält ihn. Danach übernimmt ihn jede neue Sitzung.
 - **Audit** ändert keinen Code, es führt `.yaah/memory/audit.md` als Vorschlagsliste fort. Was der Nutzer dort mit `bleibt:` markiert, kommt nicht wieder.
 - **Branch:** Gearbeitet wird auf `yaah/<slug>`, jeder Lauf endet auf dem Ausgangsbranch. Gemergt wird nur nach `abgenommen` und nur per Fast-Forward, gepusht nie.
 - **Werkzeuge** des Projekts gehen vor. Eigene stehen in `package.json` und `requirements.in`, installiert werden sie von `scripts/install.py`: bei `init`, beim Sitzungsstart in Projekten mit `.yaah/` und vor jedem Lauf. Nach einem Versionswechsel in `package.json`: `npm install --package-lock-only --ignore-scripts`. Sie sind `devDependencies` und die Lockdatei heißt `npm-shrinkwrap.json`, den Grund nennt der Kopf von `install.py`.

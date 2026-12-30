@@ -18,7 +18,7 @@ yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code) und [Open
 
 Du brauchst:
 
-- macOS oder Linux, unter Windows WSL
+- macOS oder Linux, unter Windows WSL. Auf Macs mit Intel-Chip fehlt semgrep und damit die Suche nach Sicherheitslücken und Zugangsdaten, denn es gibt dafür kein fertiges Paket
 - Claude Code (getestet mit 2.1.358) oder OpenCode ab 2.5.1 (getestet mit 2.5.1 und 2.7.0)
 - Git, Python 3.11 oder neuer und Node.js 22 (ab 22.18) oder ab 24, mit npm
 - rund 600 MB Platz für die Prüfwerkzeuge
@@ -139,6 +139,7 @@ JavaScript, TypeScript und Python erkennt yaah direkt, andere Sprachen über ein
 
 - **Sauber starten:** `/yaah:implement` verlangt, dass du eigene Änderungen vorher committest oder stashst.
 - **Freigaben in Claude Code:** `/yaah:init` bietet an, übliche Befehle in `.claude/settings.json` freizugeben, damit Agents nicht bei jedem nachfragen. Sie führen dann eigenen Code auf deinem Rechner aus. `git push`, Veröffentlichen und `rm` sind nicht dabei.
+- **Eine Sitzung pro Lauf:** Startest du `/yaah:implement` in einem zweiten Fenster, während im ersten noch ein Lauf arbeitet, lehnt yaah ab.
 - **Kein Push:** yaah committet und mergt nur lokal.
 - **Verbrauch:** Ein Lauf startet viele Agents, mehrere davon mit Opus. Fang mit einem kleinen Feature an.
 - **Netz:** semgrep lädt seine Regeln, und die Audits fragen Paketnamen und Versionen bei npm und PyPI ab. Eigene Server hat yaah nicht.

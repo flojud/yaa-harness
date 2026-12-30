@@ -47,7 +47,7 @@ def load(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except ValueError as e:
-        raise Broken(f"{path.name} ist kein gültiges JSON: {e}")
+        raise Broken(f"{path.name} ist kein gültiges JSON: {e}") from None
     if not isinstance(data, dict) or not all(isinstance(c, dict) for c in data.values()):
         raise Broken(f"{path.name} muss jeder Regelnummer ein Objekt zuordnen")
     return data
@@ -105,9 +105,9 @@ def semgrep(checks, root, files):
                                    env={**os.environ, "PATH": search_path(root)})
                 out = json.loads(r.stdout)
             except FileNotFoundError:
-                raise Broken("semgrep fehlt. /yaah:init installiert es")
+                raise Broken("semgrep fehlt. /yaah:init installiert es") from None
             except ValueError:
-                raise Broken(f"semgrep lieferte kein Ergebnis:\n{r.stderr[-1500:]}")
+                raise Broken(f"semgrep lieferte kein Ergebnis:\n{r.stderr[-1500:]}") from None
             # Teilweise unlesbarer Code ist nur eine Warnung: Kaputte Syntax fangen Tests und Linter.
             if errors := [e.get("message", "") for e in out["errors"] if e.get("level") == "error" or "Timeout" in str(e.get("type"))]:
                 raise Broken("semgrep: " + "\n".join(errors)[:1500])
@@ -125,7 +125,7 @@ def dependencies(path):
             return [("npm", n, str(v)) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
                     for n, v in (data.get(k) or {}).items() if not str(v).startswith("workspace:")]
         except (ValueError, AttributeError) as e:
-            raise Broken(f"{path.name} ist nicht lesbar: {e}")
+            raise Broken(f"{path.name} ist nicht lesbar: {e}") from None
     if path.name in ("pyproject.toml", "Pipfile"):
         try:
             import tomllib
@@ -133,7 +133,7 @@ def dependencies(path):
         except ImportError:
             raise Broken(f"Für {path.name} braucht es Python 3.11 oder neuer") from None
         except ValueError as e:
-            raise Broken(f"{path.name} ist nicht lesbar: {e}")
+            raise Broken(f"{path.name} ist nicht lesbar: {e}") from None
         project, tool = data.get("project", {}), data.get("tool", {})
         poetry = tool.get("poetry", {})
         lines = [*project.get("dependencies", []), *(d for g in project.get("optional-dependencies", {}).values() for d in g),

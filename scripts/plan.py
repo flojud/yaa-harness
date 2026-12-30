@@ -56,7 +56,7 @@ def load():
 
 
 def save(s):
-    state_file().write_text(json.dumps(s, ensure_ascii=False, indent=2))
+    gate.write_state(state_file(), s)
 
 
 def folder(s):
@@ -142,6 +142,7 @@ def start(session, slug):
         return print(f"Planung `{old['slug']}` wird fortgesetzt.")
     if not slug:
         die("Es gibt keine unterbrochene Planung")
+    gate.refuse_takeover(state_file(), session, Path(__file__))
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug) or len(slug) > 40:
         die("Der Slug besteht aus Kleinbuchstaben, Ziffern und Bindestrichen, höchstens 40 Zeichen")
     s = {"session": session, "slug": slug, "step": 0, "phase": "write", "round": 0, "starts": 0, "tries": 0,
