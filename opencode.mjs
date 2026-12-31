@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { python as interpreter, WINDOWS } from "./scripts/python.mjs"
 
 const HOME = dirname(fileURLToPath(import.meta.url))
 const LAW = ".yaah/memory/governance.md"
@@ -29,7 +30,7 @@ const ours = (agent) => Boolean(agent?.startsWith("yaah:"))
 
 function repo(dir) {
   if (!repos.has(dir)) {
-    const r = spawnSync("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd: dir, encoding: "utf8" })
+    const r = spawnSync("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd: dir, encoding: "utf8", windowsHide: true })
     if (r.status !== 0) return null
     const [root, git] = r.stdout.trim().split("\n")
     repos.set(dir, { root, git })
@@ -43,11 +44,14 @@ function document(file) {
   return { ...Object.fromEntries(fields), body: body.trim() }
 }
 
-/** Startet ein Skript. Bei Abbruch beendet gate.py auf SIGINT sein Gate selbst, SIGKILL ist nur der Notausgang. */
+/** Startet ein Skript. Bei Abbruch beendet gate.py auf SIGINT sein Gate selbst, SIGKILL ist nur der Notausgang.
+ * Unter Windows beendet SIGINT Python sofort, und mit Python endet dort jedes Gate. */
 function python(script, args, { cwd, input = "", signal }) {
   return new Promise((done, fail) => {
     const env = { ...process.env, CLAUDE_PROJECT_DIR: cwd }
-    const p = spawn("python3", [join(HOME, "scripts", script), ...args], { cwd, env, detached: true })
+    const [name, ...fixed] = interpreter()
+    // detached öffnete unter Windows ein eigenes Fenster
+    const p = spawn(name, [...fixed, join(HOME, "scripts", script), ...args], { cwd, env, detached: !WINDOWS, windowsHide: true })
     const text = { out: "", err: "" }
     let timer
     const stop = () => {
@@ -77,12 +81,15 @@ function python(script, args, { cwd, input = "", signal }) {
   })
 }
 
-/** Löst Symlinks auf, auch wenn die Datei selbst noch fehlt. */
+/** Pfade mit `/`, damit die Muster unten auch unter Windows passen. */
+const slashed = (path) => (WINDOWS ? path.replaceAll("\\", "/") : path)
+
+/** Löst Symlinks und unter Windows Kurznamen wie GOVERN~1.MD auf, auch wenn die Datei selbst noch fehlt. */
 function real(path) {
   try {
-    return realpathSync(path)
+    return slashed((WINDOWS ? realpathSync.native : realpathSync)(path))
   } catch {
-    return dirname(path) === path ? path : join(real(dirname(path)), basename(path))
+    return slashed(dirname(path) === path ? path : join(real(dirname(path)), basename(path)))
   }
 }
 
@@ -92,7 +99,7 @@ export function refusal({ agent, action, resources }, dir) {
   for (const resource of resources) {
     const named = resolve(dir, resource)
     const path = real(named)
-    if (ours(agent) && [named, path].some((p) => /\.env(\.(?!example$)[^/]*)?$/i.test(p))) {
+    if (ours(agent) && [slashed(named), path].some((p) => /\.env(\.(?!example$)[^/]*)?$/i.test(p))) {
       return "Dateien mit Zugangsdaten sind für yaah-Agents gesperrt. Welche Namen es gibt, steht in .env.example."
     }
     if (action === "read") continue

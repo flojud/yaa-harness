@@ -34,8 +34,13 @@ PY_MARKERS = {"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "ma
 JS_TEST = r"[._-](test|spec)\.[cm]?[jt]sx?$|(^|/)(__tests__|tests?)/.*\.[cm]?[jt]sx?$"
 PLUGIN = Path(__file__).parent.parent
 CODE = {"js": r"(?<!\.min)(?<!\.d)\.([cm]?[jt]s|[jt]sx)$", "py": r"\.pyi?$"}
-LINTERS = {"js": PLUGIN / "node_modules/.bin/eslint", "py": PLUGIN / ".tools/bin/ruff"}
-SEMGREP = PLUGIN / ".tools/bin/semgrep"
+WINDOWS = os.name == "nt"
+PYTHON = "python" if WINDOWS else "python3"  # so heißt es in den Gates des Projekts
+BIN = "Scripts" if WINDOWS else "bin"  # Ordner für Programme in jeder Python-Umgebung
+TOOLS = PLUGIN / ".tools" / BIN
+LINTERS = {"js": PLUGIN / "node_modules/eslint/bin/eslint.js", "py": TOOLS / ("ruff.exe" if WINDOWS else "ruff")}
+SEMGREP = TOOLS / "semgrep"
+OWN = shlex.join([sys.executable, "-X", "utf8"])  # damit beginnen die Gates, die Skripte des Plugins sind
 TIMEOUT = {"task": 600, "final": 1800}
 
 
@@ -67,7 +72,7 @@ def describe(gates, ignored=()):
         "Ignoriert, weil schon vor dem Lauf rot": [g for g in gates if g["name"] in ignored],
         "Entfällt, weil nicht installiert": [g for g in gates if g["missing"]],
     }
-    return "\n\n".join(f"{title}:\n" + "\n".join(f"  {label(g):44}{textwrap.shorten(g['run'].replace(sys.executable, 'python3').replace(f'{PLUGIN}/', ''), 150)}" for g in found)
+    return "\n\n".join(f"{title}:\n" + "\n".join(f"  {label(g):44}{textwrap.shorten(g['run'].replace(OWN, 'python3').replace(f'{PLUGIN}{os.sep}', ''), 150)}" for g in found)
                        for title, found in groups.items() if found)
 
 
@@ -78,8 +83,14 @@ def gate(name, run, stage="task", optional=False, missing=False):
 
 def search_path(root, cwd="."):
     """PATH mit den Werkzeugen des Projekts zuerst. Die des Plugins kommen zuletzt, damit dessen python3 nichts verdeckt."""
-    bins = ("node_modules/.bin", ".venv/bin", "venv/bin")
-    return os.pathsep.join([str(d / b) for d in (root / cwd, root) for b in bins] + [os.environ.get("PATH", ""), str(PLUGIN / ".tools/bin")])
+    bins = [str(d / b) for d in (root / cwd, root) for b in ("node_modules/.bin", f".venv/{BIN}", f"venv/{BIN}")]
+    if WINDOWS:  # dort kann `python` fehlen oder den Microsoft Store öffnen
+        bins.append(str(Path(sys.executable).parent))
+    return os.pathsep.join([*bins, os.environ.get("PATH", ""), str(TOOLS)])
+
+
+def own(script, *args):
+    return f"{OWN} {shlex.join([str(PLUGIN / 'scripts' / script), *args])}"
 
 
 def is_missing(run, path):
@@ -178,8 +189,8 @@ def python(base, files):
     add(uses("importlinter", ".importlinter") or uses("import-linter"), "architecture", "lint-imports")
     add(uses("xenon"), "complexity", f"xenon --max-absolute B --max-modules A --max-average A {src}")
     if (base / "manage.py").exists():
-        add(True, "django", "python3 manage.py check --fail-level WARNING", optional=True)
-        add(True, "migrations", "python3 manage.py makemigrations --check --dry-run", optional=True)
+        add(True, "django", f"{PYTHON} manage.py check --fail-level WARNING", optional=True)
+        add(True, "migrations", f"{PYTHON} manage.py makemigrations --check --dry-run", optional=True)
 
     tests = [f for f in files if re.search(r"(^|/)(test_[^/]*|[^/]*_test)\.py$", f)]
     if tests and (uses("pytest", "pytest.ini", "conftest.py") or re.search(r"^\s*(import|from) pytest\b", read(base, tests, ""), re.M)):
@@ -188,14 +199,14 @@ def python(base, files):
     elif tests:
         dirs = sorted({Path(f).parent.as_posix() for f in tests if Path(f).name.startswith("test")})
         add(dirs, "test", " && ".join(
-            "python3 -m unittest discover" + (f" -s {shlex.quote(d)}" if d != "." else "")
+            f"{PYTHON} -m unittest discover" + (f" -s {shlex.quote(d)}" if d != "." else "")
             + (" -t ." if d != "." and (base / d / "__init__.py").exists() else "") for d in dirs))
 
     pinned = (base / "requirements.txt").exists()
     if pinned or "[project]" in conf:
         # Die vorhandene Umgebung prüfen: Sonst installiert pip-audit alles neu und scheitert an alten Paketen.
-        env = next((p for v in (".venv", "venv") for p in base.glob(f"{v}/lib/python3*/site-packages")), None)
-        target = f"--path {shlex.quote(str(env.relative_to(base)))}" if env else "-r requirements.txt" if pinned else "."
+        env = next((p for v in (".venv", "venv") for p in base.glob(f"{v}/{'Lib' if WINDOWS else 'lib/python3*'}/site-packages")), None)
+        target = f"--path {shlex.quote(env.relative_to(base).as_posix())}" if env else "-r requirements.txt" if pinned else "."
         gates.append(gate("py:audit", f"pip-audit {target}", "final", missing=is_missing("pip-audit", search_path(base))))
     add(uses("vulture"), "dead-code",
         "vulture" if "[tool.vulture" in conf else f"vulture {src} --min-confidence 80 --exclude {skip}", "final")
@@ -226,7 +237,7 @@ def other(root, files):
     spec, rules = match(r"^(.*/)?openapi\.(ya?ml|json)$"), match(r"^\.spectral\.")
     add(spec and rules, "openapi", f"spectral lint {spec} --fail-severity=error", optional=False)
     if (root / CHECKS).exists():
-        add(True, "rules", shlex.join([sys.executable, str(PLUGIN / "scripts/rules.py"), "check"]), optional=False)
+        add(True, "rules", own("rules.py", "check"), optional=False)
         try:
             checks = json.loads((root / CHECKS).read_text(encoding="utf-8")).items()
         except (ValueError, AttributeError):
@@ -258,8 +269,7 @@ def style(files, gates):
     for language, tool in LINTERS.items():
         covered = [g["cwd"] for g in gates if g["name"].endswith((f"{language}:lint", "make:lint"))]
         if "." not in covered and any(re.search(CODE[language], f) and not any(f.startswith(c + "/") for c in covered) for f in files):
-            run = shlex.join([sys.executable, str(PLUGIN / "scripts/style.py"), language, *covered])
-            yield gate(f"{language}:style", run, missing=not shutil.which(tool.name, path=str(tool.parent)))
+            yield gate(f"{language}:style", own("style.py", language, *covered), missing=not tool.exists())
 
 
 def per_project(root, files, markers, find):

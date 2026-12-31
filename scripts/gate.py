@@ -10,12 +10,14 @@ Hook-Ereignisse nimmt plan.py entgegen und reicht sie an hook() weiter.
 Nur dieses Skript setzt den Status. Während des Laufs gilt .git/yaah-run.json,
 tasks.json ist die versionierte Kopie davon. Ändert ein Agent dort den Status, zählt das nicht.
 """
+import functools
 import graphlib
 import json
 import os
 import re
 import shlex
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -23,7 +25,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from detect import describe, detect, has_tests, label, list_files, search_path
+from detect import OWN, PYTHON, WINDOWS, describe, detect, has_tests, label, list_files, search_path
 from governance import CHECKS, PATH as GOVERNANCE, flaws, parse_rules
 from install import ensure
 from rules import Broken, load as load_checks, problems
@@ -47,10 +49,25 @@ SETUP = [".claude/settings.json", ".claude/CLAUDE.md", "CLAUDE.md", "AGENTS.md"]
 
 ROOT = Path()
 RUN = Path()
+SIGNALS = [getattr(signal, s) for s in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, s)]
+
+
+def interrupted(*_):
+    """Ein Abbruch kommt oft doppelt an, vom Terminal und über python.mjs. Der zweite darf das Aufräumen nicht stören."""
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 # Jeder Abbruch räumt auf, auch ein geschlossenes Terminal. SIGINT steht hier, weil ein Hintergrundprozess sonst
 # „ignorieren“ vererbt.
-for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-    signal.signal(sig, signal.default_int_handler)
+for sig in SIGNALS:
+    signal.signal(sig, interrupted)
+
+
+def command(script):
+    """So ruft ein Agent das Skript auf. Es muss wörtlich zu allowed-tools in skills/ passen, sonst fragt Claude Code nach."""
+    return f'node "{PLUGIN}/scripts/python.mjs" {script}'
 
 
 def git(*args):
@@ -80,20 +97,20 @@ def write_state(path, state):
     new.replace(path)
 
 
-def refuse_takeover(path, session, command):
+def refuse_takeover(path, session, script):
     """Woran eine andere Sitzung gerade arbeitet, das übernimmt diese nicht."""
     if path.exists() and time.time() - path.stat().st_mtime < BUSY:
         state = json.loads(path.read_text())
         if state["session"] not in (None, session):
             die(f"An `{state['slug']}` arbeitet gerade eine andere Sitzung oder hat es in der letzten Stunde getan. Mach in der"
-                f" anderen Sitzung weiter. Nur wenn der Nutzer bestätigt, dass dort nichts mehr läuft: `python3 \"{command}\" abort`,"
+                f" anderen Sitzung weiter. Nur wenn der Nutzer bestätigt, dass dort nichts mehr läuft: `{command(script)} abort`,"
                 " danach neu starten.")
 
 
 def save(run, result=None):
     write_state(RUN, run)
     data = {**({"result": result} if result else {}), "tasks": run["tasks"]}
-    (memory_dir(run) / "tasks.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    (memory_dir(run) / "tasks.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", newline="\n")
 
 
 def validate(tasks):
@@ -177,21 +194,47 @@ def park(label, paths=OUTSIDE):
 
 # --- Gates -----------------------------------------------------------------
 
+@functools.cache
+def shell():
+    """Gates sind für sh geschrieben. Unter Windows bringt Git eine mit. `bash` allein träfe dort oft die von WSL."""
+    if not WINDOWS:
+        return "/bin/sh"
+    bash = Path(git("--exec-path").stdout.strip()).parents[2] / "bin/bash.exe"
+    return str(bash) if bash.exists() else die("Die Gates brauchen Git für Windows mit Git Bash: https://git-scm.com/downloads/win")
+
+
+def killer(p):
+    """Liefert die Funktion, die alles beendet, was das Gate gestartet hat."""
+    if not WINDOWS:
+        return lambda: os.killpg(p.pid, signal.SIGKILL)
+    # Ein Job endet, sobald sein Handle zugeht, also auch, wenn Python selbst abgeschossen wird. taskkill findet
+    # Prozesse aus Git Bash nicht zuverlässig, weil deren Eltern schon weg sein können.
+    import ctypes
+    kernel, handle = ctypes.WinDLL("kernel32"), ctypes.c_void_p
+    kernel.CreateJobObjectW.restype = handle
+    job = handle(kernel.CreateJobObjectW(None, None))
+    limits = struct.pack("<16xI124x", 0x2000)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION mit KILL_ON_JOB_CLOSE
+    if kernel.SetInformationJobObject(job, 9, limits, len(limits)) and kernel.AssignProcessToJobObject(job, handle(int(p._handle))):
+        return lambda: kernel.CloseHandle(job)
+    return p.kill
+
+
 def run_gate(gate, limit=3000):
     """Führt den Befehl eines Gates aus. Liefert Exit-Code und Ausgabe."""
     # Datei statt Pipe: ein übrig gebliebener Kindprozess hält sonst das Lesen auf.
-    # ponytail: killpg gibt es nur auf macOS und Linux, für Windows bräuchte es taskkill.
     with tempfile.TemporaryFile() as out:
-        env = {**os.environ, "CI": "1", "PATH": search_path(ROOT, gate["cwd"])}
-        p = subprocess.Popen(gate["run"], shell=True, cwd=ROOT / gate["cwd"], stdin=subprocess.DEVNULL, stdout=out,
+        # Der Befehl reist als Variable: Git Bash liest Anführungszeichen und \\ in Argumenten anders, als Windows sie schreibt.
+        env = {**os.environ, "CI": "1", "PATH": search_path(ROOT, gate["cwd"]), "YAAH_GATE": gate["run"]}
+        p = subprocess.Popen([shell(), "-c", 'eval "$YAAH_GATE"'], cwd=ROOT / gate["cwd"], stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, start_new_session=True, env=env)
+        kill = killer(p)
         try:
             code = p.wait(gate["timeout"])
         except subprocess.TimeoutExpired:
             code = "Timeout"
         finally:  # In eigener Gruppe überlebt sonst das Gate einen Abbruch und ein Testserver das Gate
             with suppress(ProcessLookupError, PermissionError):  # macOS meldet eine leere Gruppe manchmal als verboten
-                os.killpg(p.pid, signal.SIGKILL)
+                kill()
             p.wait()
         out.seek(0)
         return code, out.read().decode(errors="replace")[-limit:]
@@ -313,7 +356,7 @@ def write_checklists(text):
 def start(session, slug=""):
     if git("rev-parse", "HEAD").returncode:
         die("Das Repo braucht mindestens einen Commit")
-    refuse_takeover(RUN, session, Path(__file__))
+    refuse_takeover(RUN, session, "gate.py")
     here = home = branch()
     if not here:
         die("HEAD liegt auf keinem Branch")
@@ -419,7 +462,7 @@ def prepare(session, slug, home, base):
 
 
 def missing_tools(rules):
-    tools = [label(g) if g["run"].startswith(sys.executable) else Path(shlex.split(g["run"])[0]).name for g in detect(ROOT, missing=True)]
+    tools = [label(g) if g["run"].startswith(OWN) else Path(shlex.split(g["run"])[0]).name for g in detect(ROOT, missing=True)]
     if not rules:
         tools.append("ocr (Regeln für das Code-Review)")
     return list(dict.fromkeys(tools))
@@ -455,7 +498,7 @@ def next_action(run):
         for t in lost:
             t["status"] = "skipped"
 
-    path = memory_dir(run).relative_to(ROOT)
+    path = memory_dir(run).relative_to(ROOT).as_posix()
     task = next((t for t in tasks if t["status"] == "open"
                  and all(state[d]["status"] == "done" for d in t["depends_on"])), None)
     if task:
@@ -467,9 +510,10 @@ def next_action(run):
         run["current"] = task["id"]
         save(run)
         prompt = f"Setze Task {task['id']} aus {path}/tasks.json um. Stories und Architektur liegen im selben Ordner."
-        prompt += f" Die Gates prüfst du vorab mit `python3 \"{Path(__file__)}\" check`."
+        # Nicht über python.mjs: Freigegeben hat /yaah:init in jedem Projekt nur Python.
+        prompt += f" Die Gates prüfst du vorab mit `{PYTHON} -X utf8 \"{Path(__file__)}\" check`."
         if not task.get("final") and (lists := write_checklists(f"{task['title']} {task['description']}")):
-            prompt += f" Worauf das Review bei diesen Dateien achtet, steht in {lists}."
+            prompt += f" Worauf das Review bei diesen Dateien achtet, steht in {lists.as_posix()}."
         if task.get("error"):
             prompt += " Die Fehlerausgabe steht im Feld `error` des Tasks."
             if task.get("attempts"):
@@ -512,7 +556,7 @@ def next_action(run):
         return issue(run, "review", {
             "action": "code-review", "agent": "yaah:code-reviewer",
             "prompt": f"Durchgang {run['reviews']} von {MAX_ROUNDS}. Prüfe `git diff {run['review_from']} HEAD`. "
-                      f"Dateien und Regeln stehen in {guide}, Befunde kommen in {path}/tasks.json."})
+                      f"Dateien und Regeln stehen in {guide.as_posix()}, Befunde kommen in {path}/tasks.json."})
     if run["rounds"] >= MAX_ROUNDS or run.get("unreviewed"):
         return finish(run)
     run["rounds"] += 1
@@ -600,7 +644,7 @@ def guard_files(event, running):
     new = event["tool_input"]
     named = Path(event.get("cwd") or ROOT, new.get("file_path") or "")
     path, root = named.resolve(), ROOT.resolve()
-    if (event.get("agent_type") or "").startswith("yaah:") and (SECRETS.search(str(named)) or SECRETS.search(str(path))):
+    if (event.get("agent_type") or "").startswith("yaah:") and (SECRETS.search(named.as_posix()) or SECRETS.search(path.as_posix())):
         block("Dateien mit Zugangsdaten sind für yaah-Agents gesperrt. Welche Namen es gibt, steht in .env.example.")
     if event["tool_name"] == "Read":
         return
@@ -658,7 +702,8 @@ def developer_stopped(run, event):
 
 def names(message, file):
     """Nennt die Antwort genau diese Datei? `data.js` und `src/a.js` nennen `a.js` nicht."""
-    return re.search(rf"(?<![\w./-])(\./)?{re.escape(file)}(?![\w/-]|\.\w)", message.replace(f"{ROOT}/", ""))
+    message = message.replace("\\", "/") if WINDOWS else message
+    return re.search(rf"(?<![\w./-])(\./)?{re.escape(file)}(?![\w/-]|\.\w)", message.replace(f"{ROOT.as_posix()}/", ""))
 
 
 def judge_stopped(run, event, step, word):
@@ -741,9 +786,9 @@ def hook(event):
     elif name == "PreToolUse":
         block("Der yaah-Lauf ist autonom, Rückfragen sind gesperrt. Entscheide selbst und halte die Annahme fest.")
     elif name == "Stop" and not subagent_running(event):
-        me = Path(__file__)  # unverändert, damit die Freigabe in allowed-tools passt
-        block(f"Der yaah-Lauf ist nicht fertig. Führe `python3 \"{me}\" next` aus und folge der Ausgabe. "
-              f"Nur wenn der Nutzer den Lauf abbrechen will: `python3 \"{me}\" abort`.")
+        me = command("gate.py")
+        block(f"Der yaah-Lauf ist nicht fertig. Führe `{me} next` aus und folge der Ausgabe. "
+              f"Nur wenn der Nutzer den Lauf abbrechen will: `{me} abort`.")
 
 
 def locate():

@@ -3,7 +3,7 @@ name: plan
 description: Plant autonom, was gebaut werden soll - user stories, architecture und planning, jeweils mit Review. Ergebnis sind die Dateien, aus denen /yaah:implement startet.
 argument-hint: "<was gebaut werden soll>"
 disable-model-invocation: true
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py" *), Edit(.yaah/memory/**)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" plan.py *), Edit(.yaah/memory/**)
 ---
 
 Du orchestrierst. Schreiben und prüfen andere: `plan.py` bestimmt die nächste Aktion, Subagents führen sie aus, Hooks prüfen das Ergebnis.
@@ -17,7 +17,7 @@ $ARGUMENTS
 Steht oben ein Auftrag, wähle einen kurzen, sprechenden Slug aus Kleinbuchstaben, Ziffern und Bindestrichen, der unter `.yaah/memory/` noch nicht vorkommt. Schreibe den Auftrag mit `Write` wörtlich nach `.yaah/memory/<slug>/request.md`: nichts deuten, kürzen oder ergänzen. Hat der Nutzer vorher im Gespräch etwas festgelegt, das dazugehört, hänge es unter `## Aus dem Gespräch` an.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py" start "${CLAUDE_SESSION_ID}" <slug>
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" plan.py start "${CLAUDE_SESSION_ID}" <slug>
 ```
 
 Ohne Auftrag lässt du den Slug weg, dann geht die unterbrochene Planung weiter. Schlägt der Start fehl, nenne dem Nutzer die Ursache und beende dich.
@@ -25,7 +25,7 @@ Ohne Auftrag lässt du den Slug weg, dann geht die unterbrochene Planung weiter.
 ## 2. Schleife
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py" next
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" plan.py next
 ```
 
 Starte genau einen Subagent mit `agent` und `prompt` aus der Ausgabe, unverändert. Warte, bis er fertig ist, und rufe dann wieder `next` auf, bis `action` `done` ist. Das gilt auch, wenn er einen Fehlschlag meldet.

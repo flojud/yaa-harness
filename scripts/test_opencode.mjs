@@ -2,16 +2,17 @@
 OpenCode ist nachgebaut, die Python-Skripte, Git und die Gates sind echt. */
 
 import assert from "node:assert/strict"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { after, test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { python, WINDOWS } from "./python.mjs"
 
 const SOURCE = dirname(dirname(fileURLToPath(import.meta.url)))
-const TMP = realpathSync(mkdtempSync(join(tmpdir(), "yaah-")))
-after(() => rmSync(TMP, { recursive: true, force: true }))
+const TMP = realpathSync.native(mkdtempSync(join(tmpdir(), "yaah-")))
+after(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 5 }))
 
 // Kopie ohne Werkzeuge und ein PATH mit dem Nötigsten, damit nichts vom Rechner abhängt oder ins Netz geht.
 const HOME = join(TMP, "plugin")
@@ -25,14 +26,24 @@ writeFileSync(join(HOME, "node_modules/.bin/ocr"), "#!/bin/sh\necho Regel\n")
 chmodSync(join(HOME, "node_modules/.bin/ocr"), 0o755)
 const BIN = join(TMP, "bin")
 mkdirSync(BIN)
-const which = (tool) => execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim()
-for (const tool of ["git", "make", "sleep"]) symlinkSync(which(tool), join(BIN, tool))
-symlinkSync(execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim(), join(BIN, "python3"))
-Object.assign(process.env, { PATH: `${BIN}:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", PYTHONDONTWRITEBYTECODE: "1" })
+const which = (tool) => execFileSync(WINDOWS ? "where" : "which", [tool], { encoding: "utf8" }).split(/\r?\n/)[0]
+const [PYTHON, ...FIXED] = python()
+const EXE = execFileSync(PYTHON, ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim()
+let paths = [BIN, "/bin"]
+if (WINDOWS) {
+  // Git findet seine Teile nur am eigenen Ort, sleep bringt Git Bash mit.
+  writeFileSync(join(BIN, "make"), `#!/bin/sh\nexec "${which("make").replaceAll("\\", "/")}" "$@"\n`)
+  paths = [BIN, dirname(which("git")), dirname(EXE)]
+} else {
+  for (const tool of ["git", "make", "sleep"]) symlinkSync(which(tool), join(BIN, tool))
+  symlinkSync(EXE, join(BIN, "python3"))
+}
+Object.assign(process.env, { PATH: paths.join(delimiter), GIT_CONFIG_GLOBAL: WINDOWS ? "nul" : "/dev/null", PYTHONDONTWRITEBYTECODE: "1" })
+const run = (args, options) => spawnSync(PYTHON, [...FIXED, ...args], { encoding: "utf8", ...options })
 for (const role of ["AUTHOR", "COMMITTER"]) for (const key of ["NAME", "EMAIL"]) process.env[`GIT_${role}_${key}`] = "t@example.com"
 
-const { default: plugin, refusal, changes } = await import(join(HOME, "opencode.mjs"))
-const LAW = execFileSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import test_gate; print(test_gate.LAW, end='')", join(HOME, "scripts")], { encoding: "utf8" })
+const { default: plugin, refusal, changes } = await import(pathToFileURL(join(HOME, "opencode.mjs")))
+const LAW = run(["-c", "import sys; sys.path.insert(0, sys.argv[1]); import test_gate; print(test_gate.LAW, end='')", join(HOME, "scripts")]).stdout.replaceAll("\r\n", "\n")
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const until = async (check) => {
   for (let i = 0; i < 100; i++) {
@@ -119,7 +130,7 @@ async function host(dir, play = good, { version = "2.7.0", options, deaf } = {})
   const call = (name, input = {}, more = {}) =>
     tools[name].execute(input, { sessionID: main.id, agent: "build", signal: new AbortController().signal, ...more })
   const start = () => {
-    const r = spawnSync("python3", [join(HOME, "scripts/gate.py"), "start", main.id, "demo"], { cwd: dir, encoding: "utf8" })
+    const r = run([join(HOME, "scripts/gate.py"), "start", main.id, "demo"], { cwd: dir })
     assert.equal(r.status, 0, r.stderr)
   }
   return { main, hooks, commands, agents, forms, titles, session, call, start, kids: () => [...all.values()].filter((s) => s.parentID) }
@@ -156,7 +167,7 @@ test("Verbote hängen an der Session des Kindes", async () => {
   writeFileSync(join(plan.dir, ".yaah/memory/demo/request.md"), "Baue a.")
   rmSync(join(plan.dir, ".yaah/memory/demo/tasks.json"))
   const p = await host(plan.dir, () => ({ error: { message: "genug" } }))
-  execFileSync("python3", [join(HOME, "scripts/plan.py"), "start", p.main.id, "demo"], { cwd: plan.dir })
+  assert.equal(run([join(HOME, "scripts/plan.py"), "start", p.main.id, "demo"], { cwd: plan.dir }).status, 0)
   await assert.rejects(p.call("yaah_run", { phase: "plan" }), /1\/6 · user stories.*genug/s)
   assert.ok(p.kids()[0].permissions.some((r) => r.action === "shell" && r.resource === "*" && r.effect === "deny"))
 })
@@ -223,16 +234,19 @@ test("Esc, während ein Gate läuft, das SIGINT ignoriert", async () => {
   const { dir, state } = project()
   const h = await host(dir)
   h.start() // probiert die Gates aus, deshalb hängt das Gate erst danach
-  writeFileSync(join(dir, "Makefile"), "test:\n\t@trap '' INT TERM; echo $$$$ > pid; while :; do sleep 1; done\n")
+  writeFileSync(join(dir, "Makefile"), "test:\n\t@trap '' INT TERM; while :; do echo x >> beat; sleep 0.1; done\n")
   const esc = new AbortController()
   const running = implement(h, { signal: esc.signal })
-  await until(() => existsSync(join(dir, "pid")) && readFileSync(join(dir, "pid"), "utf8").trim())
+  await until(() => existsSync(join(dir, "beat")))
   assert.equal(h.main.title, "Mein Titel · yaah 1/2: Gates")
   const from = Date.now()
   esc.abort()
   assert.match(await running, /Vom Nutzer abgebrochen/)
   assert.ok(Date.now() - from < 5000)
-  assert.throws(() => process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), 0), { code: "ESRCH" })
+  const beat = readFileSync(join(dir, "beat"), "utf8")
+  await sleep(500)
+  assert.equal(readFileSync(join(dir, "beat"), "utf8"), beat, "das Gate läuft weiter")
+  rmSync(join(dir, "beat"))
   assert.equal(h.main.title, "Mein Titel")
   assert.equal(state().tasks[0].attempts, undefined)
   // Danach geht es am selben Schritt weiter.
@@ -380,11 +394,30 @@ test("Befehle und Agents kommen aus skills/ und agents/", async () => {
     assert.doesNotMatch(text, /\$\{CLAUDE|\$ARGUMENTS/)
     assert.equal(text.includes("Baue $& und $1"), command.name !== "yaah:init")
     assert.equal(text.includes("Vor 2.7.0"), command.name === "yaah:init")
-    assert.ok(text.includes(`python3 "${HOME}/scripts/`))
+    assert.ok(text.includes(`node "${HOME}/scripts/python.mjs" `))
     if (command.name !== "yaah:init") {
       assert.match(text, /## 1\.[\s\S]* start "ses_[\s\S]*## 2\.[\s\S]*`yaah_run` mit[\s\S]*## 3\. Bericht/)
       assert.doesNotMatch(text, /\.py" next|agent` und `prompt/)
     }
   }
   for (const models of [{ complex: "ohne-anbieter" }, { opus: "a/b" }]) await assert.rejects(host(dir, good, { options: { models } }), /yaah: Option models/)
+})
+
+test("python.mjs reicht Eingabe, Ausgabe, Exit-Code und Umlaute durch", () => {
+  const launch = (...args) => spawnSync(process.execPath, [join(HOME, "scripts/python.mjs"), ...args], { encoding: "utf8", input: "ä✓" })
+  writeFileSync(join(HOME, "scripts/echo.py"), "import sys\nprint(sys.argv[1:], sys.stdin.read())\nprint('rot', file=sys.stderr)\nsys.exit(2)\n")
+  const r = launch("echo.py", "a b", 'c"d')
+  assert.deepEqual([r.status, r.stdout.trim(), r.stderr.trim()], [2, `['a b', 'c"d'] ä✓`, "rot"])
+})
+
+test("ein Abbruch erreicht das Gate auch über python.mjs", { skip: WINDOWS && "Windows kennt keine Signale, dort beendet der Job das Gate" }, async () => {
+  const { dir } = project()
+  writeFileSync(join(dir, "Makefile"), "test:\n\t@trap '' INT TERM; while :; do echo x >> beat; sleep 0.1; done\n")
+  const p = spawn(process.execPath, [join(HOME, "scripts/python.mjs"), "gate.py", "check"], { cwd: dir, stdio: "ignore" })
+  await until(() => existsSync(join(dir, "beat")))
+  p.kill("SIGTERM")
+  await new Promise((done) => p.on("exit", done))
+  const beat = readFileSync(join(dir, "beat"), "utf8")
+  await sleep(500)
+  assert.equal(readFileSync(join(dir, "beat"), "utf8"), beat)
 })

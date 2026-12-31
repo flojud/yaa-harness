@@ -1,7 +1,8 @@
-"""python3 scripts/test_gate.py"""
+"""python3 scripts/test_gate.py, unter Windows mit -X utf8"""
 import atexit
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -19,10 +20,32 @@ import plan
 import rules
 import install
 import style
+from detect import BIN, PYTHON, WINDOWS
+
+PY = [sys.executable, "-X", "utf8", "-B"]  # wie python.mjs
+
+
+def program(path, text):
+    """Ein Shell-Skript als Programm. Windows findet nur Namen mit Endung, also liegt wie bei npm eine .cmd daneben."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + text, newline="\n")
+    path.chmod(0o755)
+    if WINDOWS:
+        path.with_suffix(".cmd").write_text("@echo versucht 1>&2\n@exit /b 1\n")
+
+
+def alive(beat):
+    """Schreibt der Prozess noch? Eine Prozessnummer hülfe nicht, Git Bash zählt anders als Windows."""
+    before = beat.read_text()
+    time.sleep(0.5)
+    return beat.read_text() != before
+
+
+BEAT = "while :; do echo x >> beat; /bin/sleep 0.1; done"
 
 # Kopie des Plugins, damit ein lokales node_modules die Tests nicht beeinflusst
 PLUGIN = Path(tempfile.mkdtemp())
-atexit.register(shutil.rmtree, PLUGIN)
+atexit.register(shutil.rmtree, PLUGIN, ignore_errors=True)
 shutil.copytree(Path(__file__).parent, PLUGIN / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
 for name in ("skills", "conventions"):
     shutil.copytree(Path(__file__).parent.parent / name, PLUGIN / name)
@@ -30,11 +53,12 @@ for name in ("package.json", "requirements.txt"):
     shutil.copy(Path(__file__).parent.parent / name, PLUGIN)
 (PLUGIN / ".tools").mkdir()
 shutil.copy(PLUGIN / "requirements.txt", PLUGIN / ".tools")  # gilt als installiert, kein Test lädt etwas herunter
+for name, version in json.loads((PLUGIN / "package.json").read_text())["devDependencies"].items():
+    (PLUGIN / "node_modules" / name).mkdir(parents=True)
+    (PLUGIN / "node_modules" / name / "package.json").write_text(json.dumps({"version": version}))
 GATE = PLUGIN / "scripts/gate.py"
 OCR = PLUGIN / "node_modules/.bin/ocr"
-OCR.parent.mkdir(parents=True)
-OCR.write_text("#!/bin/sh\necho Regel\n")
-OCR.chmod(0o755)
+program(OCR, "echo Regel\n")
 MEMORY = ".yaah/memory/demo"
 MAKE = "test:\n\t@! test -f kaputt\n"
 
@@ -73,9 +97,13 @@ class GateTest(unittest.TestCase):
         tools = tempfile.TemporaryDirectory()
         self.addCleanup(tools.cleanup)
         self.bin = Path(tools.name)
-        for tool in ("git", "make", "test", "false"):
-            (self.bin / tool).symlink_to(shutil.which(tool))
-        self.env["PATH"] = str(self.bin)
+        if WINDOWS:  # Git findet seine Teile nur am eigenen Ort, test und false bringt Git Bash mit
+            program(self.bin / "make", f'exec "{Path(shutil.which("make")).as_posix()}" "$@"\n')
+            self.env["PATH"] = os.pathsep.join([str(self.bin), str(Path(shutil.which("git")).parent)])
+        else:
+            for tool in ("git", "make", "test", "false"):
+                (self.bin / tool).symlink_to(shutil.which(tool))
+            self.env["PATH"] = str(self.bin)
         self.git("init", "-q", "-b", "develop")
         self.git("commit", "-q", "--allow-empty", "-m", "init")
 
@@ -84,16 +112,16 @@ class GateTest(unittest.TestCase):
                               text=True).stdout
 
     def gate(self, *args, stdin=""):
-        return subprocess.run([sys.executable, GATE, *args], cwd=self.root, env=self.env, input=stdin,
+        return subprocess.run([*PY, GATE, *args], cwd=self.root, env=self.env, input=stdin,
                               capture_output=True, text=True)
 
     def plan(self, *args, stdin=""):
-        return subprocess.run([sys.executable, PLUGIN / "scripts/plan.py", *args], cwd=self.root, env=self.env, input=stdin,
+        return subprocess.run([*PY, PLUGIN / "scripts/plan.py", *args], cwd=self.root, env=self.env, input=stdin,
                               capture_output=True, text=True)
 
     def write(self, **files):
         for name, text in files.items():
-            (self.root / name).write_text(text)
+            (self.root / name).write_text(text, newline="\n")
 
     def setup_run(self, tasks, make=MAKE, start=True):
         (self.root / MEMORY).mkdir(parents=True)
@@ -224,9 +252,7 @@ class GateTest(unittest.TestCase):
     def test_abgelehnter_commit_ist_rot(self):
         self.setup_run([task("T1")])
         hook = self.root / ".git/hooks/pre-commit"
-        hook.parent.mkdir(exist_ok=True)
-        hook.write_text("#!/bin/sh\nexit 1\n")
-        hook.chmod(0o755)
+        program(hook, "exit 1\n")
         self.next()
         self.assertEqual(self.dev(), 2)
         self.assertEqual(self.status(), {"T1": "open"})
@@ -389,11 +415,9 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.dev(), 0)
 
     def test_zugangsdaten_kommen_nie_in_die_historie(self):
-        semgrep = PLUGIN / ".tools/bin/semgrep"
-        semgrep.parent.mkdir(exist_ok=True)
-        semgrep.write_text("#!/bin/sh\n! /usr/bin/grep -rlq GEHEIM --exclude-dir=.git .\n")
-        semgrep.chmod(0o755)
-        self.addCleanup(semgrep.unlink)
+        semgrep = PLUGIN / ".tools" / BIN / "semgrep"
+        program(semgrep, "! /usr/bin/grep -rlq GEHEIM --exclude-dir=.git .\n")
+        self.addCleanup(shutil.rmtree, semgrep.parent)
         self.setup_run([task("T1")])
         self.next()
         self.write(**{"a.txt": "GEHEIM"})
@@ -492,7 +516,7 @@ class GateTest(unittest.TestCase):
         lists = self.root / ".git/yaah-checklists.md"
         self.setup_run([{**task("T1"), "description": "Formular in src/Form.tsx"}, {**task("T2"), "description": "Abfrage in db.py"},
                         {**task("T3"), "description": "Text"}])
-        self.assertIn(str(lists), self.next()["prompt"])
+        self.assertIn(lists.as_posix(), self.next()["prompt"])
         self.assertIn("# Barrierefreiheit", lists.read_text())
         self.write(**{"a.py": ""})
         self.dev()
@@ -596,11 +620,10 @@ class GateTest(unittest.TestCase):
         stamp.unlink()
         self.addCleanup(shutil.copy, PLUGIN / "requirements.txt", stamp.parent)
         self.addCleanup(stamp.parent.mkdir, exist_ok=True)
-        (self.bin / "uv").write_text("#!/bin/sh\necho versucht >&2\nexit 1\n")
-        (self.bin / "uv").chmod(0o755)
+        program(self.bin / "uv", "echo versucht >&2\nexit 1\n")
 
         def start_session():
-            return subprocess.run([sys.executable, PLUGIN / "scripts/install.py", "--hook"], env=self.env,
+            return subprocess.run([*PY, PLUGIN / "scripts/install.py", "--hook"], env=self.env,
                                   capture_output=True, text=True)
 
         self.assertEqual((start_session().returncode, start_session().stderr), (0, ""))
@@ -671,9 +694,7 @@ class GateTest(unittest.TestCase):
     def test_rote_ausgangslage(self):
         self.write(kaputt="", **{"a.sh": "", ".gitignore": "node_modules/\n"})
         tool = self.root / "node_modules/.bin/shellcheck"
-        tool.parent.mkdir(parents=True)
-        tool.write_text("#!/bin/sh\nexit 1\n")
-        tool.chmod(0o755)
+        program(tool, "exit 1\n")
         self.git("add", "-A")
         self.git("commit", "-qm", "kaputt")
         self.assertIn("Ignoriert", self.setup_run([task("T1"), task("T2", "T1")]))  # shellcheck ist optional
@@ -724,28 +745,46 @@ class GateTest(unittest.TestCase):
         self.assertEqual(step["result"], "ohne Code-Review")
 
     def test_abbruch_beendet_das_gate(self):
-        self.write(Makefile="test:\n\t@trap '' INT TERM HUP; echo $$$$ > pid; while :; do /bin/sleep 1; done\n")
-        pid = self.root / "pid"
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            pid.unlink(missing_ok=True)
+        self.write(Makefile=f"test:\n\t@trap '' INT TERM HUP; {BEAT}\n")
+        beat = self.root / "beat"
+        # Unter Windows beendet jedes Signal Python sofort, ohne dass es noch aufräumen kann.
+        for sig in [signal.SIGTERM] if WINDOWS else [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]:
+            beat.unlink(missing_ok=True)
             # Ein im Hintergrund gestarteter Server vererbt „SIGINT ignorieren“.
-            p = subprocess.Popen([sys.executable, GATE, "check"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
-            while not (pid.exists() and pid.read_text().strip()):
+            p = subprocess.Popen([*PY, GATE, "check"], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 preexec_fn=None if WINDOWS else lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+            while not beat.exists():
                 self.assertIsNone(p.poll())
                 time.sleep(0.05)
             p.send_signal(sig)
             p.wait(3)
-            with self.assertRaises(ProcessLookupError, msg=sig):
-                os.kill(int(pid.read_text()), 0)
+            self.assertFalse(alive(beat), sig)
+
+    @unittest.skipIf(WINDOWS, "dort beendet der erste Abbruch Python sofort")
+    def test_zweiter_abbruch_stoert_das_aufraeumen_nicht(self):
+        gate.ROOT, killer = self.root, gate.killer
+        self.addCleanup(lambda: [signal.signal(s, gate.interrupted) for s in gate.SIGNALS])
+
+        def disturbed(p):
+            kill = killer(p)
+            return lambda: (signal.raise_signal(signal.SIGTERM), kill())
+
+        run = f"kill -INT {os.getpid()}; {BEAT}"
+        with mock.patch.object(gate, "killer", disturbed), self.assertRaises(KeyboardInterrupt):
+            gate.run_gate({"name": "x", "run": run, "cwd": ".", "timeout": 9})
+        beat = self.root / "beat"
+        self.assertFalse(beat.exists() and alive(beat))
 
     def test_gate_hinterlaesst_keinen_prozess(self):
         gate.ROOT = self.root
-        self.assertEqual(gate.run_gate({"name": "x", "run": "sleep 30 & echo $! > pid", "cwd": ".", "timeout": 9})[0], 0)
-        with self.assertRaises(ProcessLookupError):
-            for _ in range(60):  # bis das System den beendeten Prozess abgeräumt hat
-                os.kill(int((self.root / "pid").read_text()), 0)
-                time.sleep(0.05)
+        run = f"({BEAT}) & while ! test -e beat; do :; done"
+        self.assertEqual(gate.run_gate({"name": "x", "run": run, "cwd": ".", "timeout": 9})[0], 0)
+        self.assertFalse(alive(self.root / "beat"))
+
+    def test_gate_bekommt_den_befehl_unveraendert(self):
+        gate.ROOT = self.root
+        run = r"""printf '%s|' 'C:\a\\b' "x\"y" '*' "$((1 + 1))" ä && exit 3"""
+        self.assertEqual(gate.run_gate({"name": "x", "run": run, "cwd": ".", "timeout": 9}), (3, r"""C:\a\\b|x"y|*|2|ä|"""))
 
     def test_timeout(self):
         gate.ROOT = self.root
@@ -948,7 +987,8 @@ class DetectTest(unittest.TestCase):
             for name, text in files.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text if isinstance(text, str) else json.dumps(text))
-            with mock.patch.object(detect.shutil, "which", lambda t, path: t in tools):  # unabhängig vom Rechner
+            linters = {k: PLUGIN / ("package.json" if tool in tools else "fehlt") for k, tool in (("js", "eslint"), ("py", "ruff"))}
+            with mock.patch.object(detect.shutil, "which", lambda t, path: t in tools), mock.patch.dict(detect.LINTERS, linters):  # unabhängig vom Rechner
                 return {g["name"]: g["run"] for g in detect.detect(root)}
 
     def test_typescript(self):
@@ -979,7 +1019,7 @@ class DetectTest(unittest.TestCase):
 
     def test_unittest_ohne_config(self):
         self.assertEqual(self.detect(**{"a.py": "", "test_a.py": "import unittest"}),
-                         {"py:test": "python3 -m unittest discover"})
+                         {"py:test": f"{PYTHON} -m unittest discover"})
 
     def test_mehrere_projekte(self):
         gates = self.detect(**{
@@ -999,15 +1039,16 @@ class DetectTest(unittest.TestCase):
 
     def test_kommentare_legen_kein_werkzeug_nahe(self):
         files = {"pyproject.toml": "# Zeilen so lang wie bei black\n[project]\nname = 'a'  # statt flake8\n", "test_a.py": ""}
-        self.assertEqual(self.detect(**files), {"py:test": "python3 -m unittest discover"})
+        self.assertEqual(self.detect(**files), {"py:test": f"{PYTHON} -m unittest discover"})
         self.assertIn("py:format", self.detect(**{**files, "requirements.txt": "x @ git+https://b.example/x#egg=x\nblack==25.1  # Format\n"}))
 
     def test_werkzeuge_des_plugins(self):
-        files = {"requirements.txt": "x", ".venv/lib/python3.13/site-packages/x": "", ".gitignore": ".venv/", "a.sh": ""}
+        packages = ".venv/Lib/site-packages" if WINDOWS else ".venv/lib/python3.13/site-packages"
+        files = {"requirements.txt": "x", f"{packages}/x": "", ".gitignore": ".venv/", "a.sh": ""}
         self.assertEqual(self.detect(["pip-audit", "shellcheck", "semgrep"], **files), {
-            "py:audit": "pip-audit --path .venv/lib/python3.13/site-packages", "shell": "shellcheck a.sh",
+            "py:audit": f"pip-audit --path {packages}", "shell": "shellcheck a.sh",
             "semgrep": "semgrep scan --quiet --error --metrics off --exclude .yaah --config p/default --config p/gitleaks",
-            "secrets": f"{detect.SEMGREP} scan --quiet --error --metrics off --vim --disable-nosem --x-ignore-semgrepignore-files"
+            "secrets": f"{shlex.quote(str(detect.SEMGREP))} scan --quiet --error --metrics off --vim --disable-nosem --x-ignore-semgrepignore-files"
                        " --exclude .yaah --config p/gitleaks"})
         self.assertEqual(self.detect(**files), {})
 
@@ -1018,7 +1059,7 @@ class DetectTest(unittest.TestCase):
 
     def test_code_stil_nur_ohne_eigenen_linter(self):
         def styles(**files):
-            return {n: r.split("style.py ")[1] for n, r in self.detect(["eslint", "ruff"], **files).items() if n.endswith("style")}
+            return {n: " ".join(shlex.split(r)[4:]) for n, r in self.detect(["eslint", "ruff"], **files).items() if n.endswith("style")}
         self.assertEqual(styles(**{"a.ts": "", "b.py": ""}), {"js:style": "js", "py:style": "py"})
         self.assertEqual(styles(**{"a.min.js": "", "a.d.ts": "", "README.md": ""}), {})
         self.assertEqual(styles(**{"package.json": {"scripts": {"lint": "xo"}}, "a.ts": "", ".flake8": "", "b.py": ""}), {})
@@ -1028,7 +1069,7 @@ class DetectTest(unittest.TestCase):
     def test_kein_falscher_treffer(self):
         self.assertEqual(self.detect(**{".agents/x/package.json": {"scripts": {"lint": "eslint ."}},
                                         "test_a.py": "import unittest\nX = 'pytest'\n"}),
-                         {"py:test": "python3 -m unittest discover"})
+                         {"py:test": f"{PYTHON} -m unittest discover"})
 
     def test_make_nur_ohne_eigene_tests(self):
         self.assertEqual(self.detect(Makefile="test:\n\tgo test ./...\nX := 1\n", **{"main.go": ""}),
@@ -1042,7 +1083,7 @@ class InitTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
 
     def init(self, *args):
-        return subprocess.run([sys.executable, PLUGIN / "scripts/init.py", *args], capture_output=True, text=True,
+        return subprocess.run([*PY, PLUGIN / "scripts/init.py", *args], capture_output=True, text=True,
                               env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)})
 
     def test_freigaben(self):
@@ -1211,7 +1252,7 @@ class RulesTest(unittest.TestCase):
         found = plan.check_architecture(ARCHITECTURE + "\n## Regeln\n- SEC-1: so.\n- Nicht berührt: SEC-2, SEC-3, SEC-4, SEC-5, SEC-6, SEC-7, SEC-8, SEC-9, SEC-10\n", "")
         self.assertEqual(found, ["Unter `## Regeln` fehlen Regeln der Governance: SEC-11"])
 
-    @unittest.skipUnless((Path(__file__).parent.parent / ".tools/bin/semgrep").exists(), "semgrep ist nicht installiert")
+    @unittest.skipUnless((Path(__file__).parent.parent / ".tools/requirements.txt").exists() and shutil.which("semgrep", path=str(detect.TOOLS)), "semgrep ist nicht installiert")
     def test_beweis_mit_semgrep(self):
         check = {"semgrep": [{"languages": ["python"], "pattern": "eval(...)"}], "bad": {"a.py": "eval(x)\n", "tests/b.py": "exec(x)\n"},
                  "good": {"a.py": "print(x)\n", "b.py": "eval(1)\n"}}
@@ -1285,7 +1326,7 @@ class StyleTest(unittest.TestCase):
     def test_kaputtes_werkzeug_ist_rot(self):
         self.commit(**{"a.py": ""})
         (self.root / "a.py").write_text("x = 1\n")
-        with mock.patch.dict(style.LINTERS, {"py": Path(shutil.which("false"))}), self.assertRaises(rules.Broken):
+        with mock.patch.dict(style.LINTERS, {"py": Path(sys.executable)}), self.assertRaises(rules.Broken):
             style.check(self.root, "py")
 
 

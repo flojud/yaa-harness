@@ -142,7 +142,7 @@ def start(session, slug):
         return print(f"Planung `{old['slug']}` wird fortgesetzt.")
     if not slug:
         die("Es gibt keine unterbrochene Planung")
-    gate.refuse_takeover(state_file(), session, Path(__file__))
+    gate.refuse_takeover(state_file(), session, "plan.py")
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug) or len(slug) > 40:
         die("Der Slug besteht aus Kleinbuchstaben, Ziffern und Bindestrichen, höchstens 40 Zeichen")
     s = {"session": session, "slug": slug, "step": 0, "phase": "write", "round": 0, "starts": 0, "tries": 0,
@@ -174,13 +174,13 @@ def next_action(s):
             f.write(f"\nEs folgen die Checklisten.\n\n{lists}\n{gate.REGULATIONS.read_text(encoding='utf-8')}")
     findings = "\n".join(f"- {f}" for f in s["findings"])
     if s["phase"] == "review":
-        prompt = f"Schritt {review}, Durchgang {s['round']} von {REVIEWS}: Prüfe {path}/{name}. Maßstab ist {guide}."
+        prompt = f"Schritt {review}, Durchgang {s['round']} von {REVIEWS}: Prüfe {path}/{name}. Maßstab ist {guide.as_posix()}."
         if findings:
             prompt += f"\n\nDeine Befunde aus dem ersten Durchgang:\n{findings}"
         if s["answers"]:
             prompt += "\n\nDavon hat der Autor abgelehnt:\n" + "\n".join(f"- {a}" for a in s["answers"])
         return {"action": review, "agent": "yaah:reviewer", "prompt": prompt}
-    prompt = f"Schritt {write}: Schreibe {path}/{name}. Der Auftrag steht in {path}/request.md, Regeln und Form in {guide}.{AUTHOR}"
+    prompt = f"Schritt {write}: Schreibe {path}/{name}. Der Auftrag steht in {path}/request.md, Regeln und Form in {guide.as_posix()}.{AUTHOR}"
     if s["step"]:
         prompt += "\n\nPrüfungen, die nach jedem Task oder am Ende laufen:\n" + (describe(detect(gate.ROOT)) or "Noch keine.")
     if findings:
@@ -257,9 +257,9 @@ def hook():
     elif event.get("tool_name") == "AskUserQuestion":
         block("Die Planung ist autonom, Rückfragen sind gesperrt. Entscheide im Sinn der Governance und halte die Annahme fest.")
     elif name == "Stop" and not gate.subagent_running(event):
-        me = Path(__file__)  # unverändert, damit die Freigabe in allowed-tools passt
-        block(f"Die Planung ist nicht fertig. Führe `python3 \"{me}\" next` aus und folge der Ausgabe. "
-              f"Nur wenn der Nutzer sie abbrechen will: `python3 \"{me}\" abort`.")
+        me = gate.command("plan.py")
+        block(f"Die Planung ist nicht fertig. Führe `{me} next` aus und folge der Ausgabe. "
+              f"Nur wenn der Nutzer sie abbrechen will: `{me} abort`.")
 
 
 def main(argv):

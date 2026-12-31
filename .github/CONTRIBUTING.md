@@ -11,7 +11,7 @@ Du brauchst Git, `make`, Python ab 3.11 und Node.js 22 (ab 22.18) oder ab 24.
 ```bash
 git clone https://github.com/flojud/yaa-harness
 cd yaa-harness
-python3 scripts/install.py               # Prüfwerkzeuge, rund 600 MB
+node scripts/python.mjs install.py       # Prüfwerkzeuge, rund 600 MB
 ```
 
 So probierst du deinen Stand in einem anderen Projekt aus:
@@ -22,7 +22,7 @@ So probierst du deinen Stand in einem anderen Projekt aus:
 ## Vor dem Commit
 
 ```bash
-python3 -B scripts/test_gate.py          # Tests
+python3 -B scripts/test_gate.py          # Tests, unter Windows python -X utf8 -B
 node --test scripts/test_opencode.mjs    # Tests für OpenCode
 python3 -B scripts/style.py js           # Stil, vergleicht mit dem letzten Commit
 python3 -B scripts/style.py py
