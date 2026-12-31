@@ -60,7 +60,7 @@ GATE = PLUGIN / "scripts/gate.py"
 OCR = PLUGIN / "node_modules/.bin/ocr"
 program(OCR, "echo Regel\n")
 MEMORY = ".yaah/memory/demo"
-MAKE = "test:\n\t@! test -f kaputt\n"
+MAKE = "test:\n\t@if test -f kaputt; then exit 1; fi\n"  # ein ! am Anfang gibt make unter Windows nicht an die Shell
 
 
 def task(id, *deps):
