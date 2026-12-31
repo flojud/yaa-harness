@@ -43,7 +43,7 @@ claude plugin uninstall yaah@yaah
 Im Terminal, danach OpenCode neu starten:
 
 ```bash
-opencode plugin add yaah@latest
+opencode plugin add "@flojud/yaah@latest"
 ```
 
 Mit `@latest` kommen Updates von selbst. Hast du yaah früher mit `github:flojud/yaa-harness` installiert, entferne diesen Eintrag aus `opencode.json`.
@@ -57,7 +57,7 @@ Die Befehle heißen genauso und arbeiten mit denselben Dateien, du kannst also z
   {
     "plugins": [
       {
-        "package": "yaah@latest",
+        "package": "@flojud/yaah@latest",
         "options": { "models": { "complex": "anbieter/modell", "mid": "anbieter/modell", "low": "anbieter/modell" } }
       }
     ]

@@ -137,7 +137,7 @@ So werden die Regeln durchgesetzt:
 
 - Erst Struktur und Klarheit, dann Implementierung. Zeige bei neuen Strukturen zuerst den Verzeichnisbaum und warte auf das „Go“ des Nutzers.
 - Dokumente sind knapp, technisch präzise und auf Deutsch.
-- Vor jedem Release `version` in `.claude-plugin/plugin.json` und `package.json` erhöhen, sonst bekommen Nutzer das Update nicht. Claude Code holt es von `main`, OpenCode von npm: `npm publish` gehört also dazu. Ändert sich, was sie sehen oder brauchen, gehört es in die `README.md`.
+- Vor jedem Release `version` in `.claude-plugin/plugin.json` und `package.json` erhöhen, sonst bekommen Nutzer das Update nicht. Claude Code holt es von `main`, OpenCode von npm: `npm publish` gehört also dazu. Dort heißt das Paket `@flojud/yaah`, denn `yaah` lehnt npm als zu ähnlich zu `yarn` ab. Ändert sich, was sie sehen oder brauchen, gehört es in die `README.md`.
 
 ## Windows-Fallstricke
 
