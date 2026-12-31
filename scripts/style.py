@@ -42,12 +42,12 @@ def run(cmd, root):
     try:
         return json.loads(r.stdout)
     except ValueError:
-        raise Broken(f"{Path(cmd[0]).name} lieferte kein Ergebnis:\n{(r.stderr or r.stdout)[-1500:]}") from None
+        raise Broken(f"{Path(cmd[0]).stem} lieferte kein Ergebnis:\n{(r.stderr or r.stdout)[-1500:]}") from None
 
 
 def eslint(tool, root, files):
     config = str(PLUGIN / "conventions/eslint.config.mjs")
-    for result in run([tool, "--config", config, "--format", "json", "--no-warn-ignored", "--", *files], root):
+    for result in run(["node", tool, "--config", config, "--format", "json", "--no-warn-ignored", "--", *files], root):
         for m in result["messages"]:
             if m["severity"] == 2:
                 yield result["filePath"], m.get("line") or 1, m["ruleId"] or "syntax", m["message"]
@@ -68,7 +68,7 @@ def check(root, language, covered=()):
         return []
     # ponytail: ein Aufruf für alle Dateien, bei mehreren Tausend geänderten müsste er aufgeteilt werden
     find = {"js": eslint, "py": ruff}[language]
-    found = [(os.path.relpath(os.path.realpath(path), os.path.realpath(root)), *rest)
+    found = [(Path(os.path.realpath(path)).relative_to(os.path.realpath(root)).as_posix(), *rest)
              for path, *rest in find(str(LINTERS[language]), root, files)]
     return [f"{f}:{line} {rule}: {message}" for f, line, rule, message in sorted(found)
             if changed[f] is None or line in changed[f]]

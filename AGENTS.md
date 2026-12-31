@@ -11,7 +11,7 @@ Anleitung für Claude Code und andere Coding-Agents in diesem Repository.
 **Stand:** `/yaah:init`, `/yaah:plan` und `/yaah:implement` sind umgesetzt und an einem kleinen Python-Projekt echt durchgelaufen, samt Branch, Code-Review, Abnahme und Merge. Nur im Test liefen bisher: rote Gates, Eskalation, Befunde aus Review oder Abnahme, User Stories vom `product-owner`, die festen Regeln der Governance samt dem neuen Interview sowie `simplify`, `audit`, Checklisten und Stil-Gate. In OpenCode lief `implement` samt `simplify`, `audit` und Stil-Gate echt durch, `init` und `plan` nur mit nachgestellten Modellantworten.
 
 ```bash
-python3 -B scripts/test_gate.py          # Tests
+python3 -B scripts/test_gate.py          # Tests, unter Windows python -X utf8 -B
 node --test scripts/test_opencode.mjs    # Tests für opencode.mjs, beide laufen auch in .github/workflows/tests.yml
 python3 -B scripts/detect.py <repo>       # zeigt an, welche Prüfungen laufen würden
 python3 -B scripts/gate.py check          # führt sie aus, im Zielprojekt aufrufen
@@ -118,7 +118,8 @@ So werden die Regeln durchgesetzt:
 - **Eine Sitzung pro Lauf:** Wer in der letzten Stunde aktiv war, behält ihn. Danach übernimmt ihn jede neue Sitzung.
 - **Audit** ändert keinen Code, es führt `.yaah/memory/audit.md` als Vorschlagsliste fort. Was der Nutzer dort mit `bleibt:` markiert, kommt nicht wieder.
 - **Branch:** Gearbeitet wird auf `yaah/<slug>`, jeder Lauf endet auf dem Ausgangsbranch. Gemergt wird nur nach `abgenommen` und nur per Fast-Forward, gepusht nie.
-- **Werkzeuge** des Projekts gehen vor. Eigene stehen in `package.json` und `requirements.in`, installiert werden sie von `scripts/install.py`: bei `init`, beim Sitzungsstart in Projekten mit `.yaah/` und vor jedem Lauf. Nach einem Versionswechsel in `package.json`: `npm install --package-lock-only --ignore-scripts`. Sie sind `devDependencies` und die Lockdatei heißt `npm-shrinkwrap.json`, den Grund nennt der Kopf von `install.py`.
+- **Shell:** Gates sind für `sh` geschrieben. Unter Windows laufen sie in der Bash von Git, und ein Job-Objekt beendet sie samt allen Kindern, auch wenn Python abgeschossen wird.
+- **Werkzeuge** des Projekts gehen vor. Eigene stehen in `package.json` und `requirements.in`, installiert werden sie von `scripts/install.py`: bei `init`, beim Sitzungsstart in Projekten mit `.yaah/` und vor jedem Lauf. Sie sind `devDependencies` und die Lockdatei heißt `tools-lock.json`. Warum und wie man sie erneuert, sagt der Kopf von `install.py`.
 
 ### OpenCode
 
@@ -130,13 +131,21 @@ So werden die Regeln durchgesetzt:
 - **Verbote** hängen an der Session des Kindes, denn Rechte am Agent überstimmt die Konfiguration des Nutzers. Pfade prüft der Hook `evaluate`.
 - **Meldungen der Kinder** filtert der Hook `context` aus der Hauptsession. Ohne das weckte sie OpenCode auch direkt nach Esc.
 - **`yaah_ratify`** ist der einzige Weg, die Governance zu schreiben. Geprüft, gezeigt und geschrieben wird derselbe Text aus dem Speicher.
-- **Abbruch:** Nach Esc bleiben 5 Sekunden. Python bekommt SIGINT und beendet sein Gate selbst, denn das läuft in eigener Prozessgruppe und überlebt ein SIGKILL auf Python.
+- **Abbruch:** Nach Esc bleiben 5 Sekunden. Python bekommt SIGINT und beendet sein Gate selbst, denn das läuft in eigener Prozessgruppe und überlebt ein SIGKILL auf Python. Unter Windows gibt es kein SIGINT, dort endet Python sofort und das Gate mit ihm.
 
 ## Arbeitsweise
 
 - Erst Struktur und Klarheit, dann Implementierung. Zeige bei neuen Strukturen zuerst den Verzeichnisbaum und warte auf das „Go“ des Nutzers.
 - Dokumente sind knapp, technisch präzise und auf Deutsch.
-- Vor jedem Release `version` in `.claude-plugin/plugin.json` und `package.json` erhöhen, sonst bekommen Nutzer das Update nicht. Ändert sich, was sie sehen oder brauchen, gehört es in die `README.md`.
+- Vor jedem Release `version` in `.claude-plugin/plugin.json` und `package.json` erhöhen, sonst bekommen Nutzer das Update nicht. Claude Code holt es von `main`, OpenCode von npm: `npm publish` gehört also dazu. Dort heißt das Paket `@flojud/yaah`, denn `yaah` lehnt npm als zu ähnlich zu `yarn` ab. Ändert sich, was sie sehen oder brauchen, gehört es in die `README.md`.
+
+## Windows-Fallstricke
+
+- **Skripte startet `scripts/python.mjs`**, denn `python3` gibt es dort oft nicht. Hooks und Anleitungen rufen deshalb immer `node` auf. Ein Hook, der nicht startet, blockiert nichts.
+- **UTF-8** gilt nur mit `-X utf8`. Wer ein Skript an `python.mjs` vorbei startet, gibt es mit.
+- **Programme mit `shutil.which` suchen.** `subprocess` findet weder `npm.cmd` noch etwas aus einem eigenen `PATH`.
+- **Pfade für Agents und Muster** mit `as_posix()`, sonst stehen `\` darin.
+- **Versionierte Dateien** mit `newline="\n"` schreiben.
 
 ## Claude-Code-Fallstricke
 
@@ -156,7 +165,7 @@ Geprüft im Dezember 2026 mit OpenCode 2.5.1 und 2.7.0:
 - **GPT-5 und neuer** haben kein `edit` und `write`, nur `patch`. Alle drei fragen das Recht `edit` ab.
 - **Konfiguration des Nutzers** steht hinter den Rechten eines Agents, und die letzte passende Regel gewinnt.
 - **`@`-Verweise in `AGENTS.md`** löst OpenCode nicht auf.
-- **Plugins aus Git** installiert npm ohne `devDependencies` und ohne `package-lock.json`.
+- **Plugins aus npm und Git** kommen ohne `devDependencies` und ohne `package-lock.json` an. Aus Git braucht der Nutzer Zugriff auf GitHub über `git`, unter Windows scheitert das oft hinter einem Proxy.
 
 ## Referenzen
 

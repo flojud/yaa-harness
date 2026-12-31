@@ -1,0 +1,2 @@
+# Ohne das bekäme jede Datei unter Windows andere Zeilenenden, und Makefiles, Prüfsummen und Muster passten nicht mehr.
+* text=auto eol=lf

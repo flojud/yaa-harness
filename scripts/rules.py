@@ -25,9 +25,9 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from detect import search_path
+from detect import WINDOWS, search_path
 from governance import CHECKS, PATH, flaws, parse_rules
 
 DRAFT = ".yaah/draft"
@@ -36,7 +36,7 @@ KINDS = {"semgrep", "packages", "absent", "frozen", "command"}
 CLAUSE = re.compile(r"(\^|~=?|={1,3}|>=?|<=?|!=|)v?(\d+(?:\.\d+)*)(?:\.[x*])*(?:[-+.]?[a-z][\w.+-]*|[-+][\w.+-]+)?", re.I)
 FOREIGN = re.compile(r"(?!(?:@\s*)?(?:file|link|portal):).*(?:/|npm:)")  # URL, Git oder Alias. Lokale Pfade sind eigener Code
 SETUP = re.compile(r"\b(install|setup|tests|extras)[_-]requires?\b")
-CHUNK = 1500  # Dateien pro Aufruf, sonst wird die Befehlszeile zu lang
+CHUNK = 200 if WINDOWS else 1500  # Dateien pro Aufruf, sonst wird die Befehlszeile zu lang
 
 
 class Broken(Exception):
@@ -65,7 +65,7 @@ def problems(text, checks):
             found.append(f"{i}: Die Prüfung ist leer")
         if "semgrep" in c and not (c.get("bad") and c.get("good")):
             found.append(f"{i} braucht `bad` und `good`, sonst beweist nichts, dass die Prüfung greift")
-        found += [f"{i}: unzulässiger Dateiname {n}" for k in ("bad", "good") for n in c.get(k, {}) if n.startswith("/") or ".." in n]
+        found += [f"{i}: unzulässiger Dateiname {n}" for k in ("bad", "good") for n in c.get(k, {}) if PureWindowsPath(n).anchor or ".." in n]
     return found
 
 
@@ -94,24 +94,24 @@ def semgrep(checks, root, files):
     found = []
     if not config:
         return found
+    if not (tool := shutil.which("semgrep", path=search_path(root))):
+        raise Broken("semgrep fehlt. /yaah:init installiert es")
     with tempfile.TemporaryDirectory() as tmp:
         rules = Path(tmp) / "rules.json"
         rules.write_text(json.dumps({"rules": config}))
         for start in range(0, len(files), CHUNK):
-            cmd = ["semgrep", "scan", "--quiet", "--json", "--metrics", "off", "--disable-version-check", "--disable-nosem",
+            cmd = [tool, "scan", "--quiet", "--json", "--metrics", "off", "--disable-version-check", "--disable-nosem",
                    "--max-target-bytes", "0", "--timeout", "60", "--config", str(rules)]
             try:
                 r = subprocess.run([*cmd, *(f"./{f}" for f in files[start:start + CHUNK])], cwd=root, capture_output=True, text=True,
                                    env={**os.environ, "PATH": search_path(root)})
                 out = json.loads(r.stdout)
-            except FileNotFoundError:
-                raise Broken("semgrep fehlt. /yaah:init installiert es") from None
             except ValueError:
                 raise Broken(f"semgrep lieferte kein Ergebnis:\n{r.stderr[-1500:]}") from None
             # Teilweise unlesbarer Code ist nur eine Warnung: Kaputte Syntax fangen Tests und Linter.
             if errors := [e.get("message", "") for e in out["errors"] if e.get("level") == "error" or "Timeout" in str(e.get("type"))]:
                 raise Broken("semgrep: " + "\n".join(errors)[:1500])
-            found += [(x["extra"]["message"], x["path"].removeprefix("./"), x["start"]["line"]) for x in out["results"]]
+            found += [(x["extra"]["message"], Path(x["path"]).as_posix(), x["start"]["line"]) for x in out["results"]]
     return found
 
 
@@ -271,7 +271,7 @@ def main(argv):
             print("Nicht bewiesen, weil ein eigener Befehl misst: " + ", ".join(commands))
         if cmd == "install":
             if data:
-                (root / CHECKS).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                (root / CHECKS).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             else:
                 (root / CHECKS).unlink(missing_ok=True)
             shutil.rmtree(draft, ignore_errors=True)

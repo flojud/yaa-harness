@@ -4,7 +4,7 @@ yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code) und [Open
 
 **Harness > Modell:** Klare Specs, harte Gates und sauberer Kontext bringen mehr als das nächste größere Modell. Ob etwas fertig ist, entscheidet deshalb kein Agent, sondern der Exit-Code deiner Tests, Linter und Regeln.
 
-> **Früher Stand (0.2.0).** Alle drei Phasen liefen in Claude Code an einem kleinen Python-Projekt echt durch. In OpenCode lief `implement` mit einem kleinen lokalen Modell (GPT-OSS 20B) an einem Mini-Task echt durch, `init` und `plan` bisher nur mit nachgestellten Modellantworten. Neuere Teile wie die geprüften Regeln in `plan` und `implement`, das Vereinfachen und die Checklisten sind bisher nur durch automatische Tests abgesichert.
+> **Früher Stand.** Alle drei Phasen liefen in Claude Code an einem kleinen Python-Projekt echt durch. In OpenCode lief `implement` mit einem kleinen lokalen Modell (GPT-OSS 20B) an einem Mini-Task echt durch, `init` und `plan` bisher nur mit nachgestellten Modellantworten. Neuere Teile wie die geprüften Regeln in `plan` und `implement`, das Vereinfachen und die Checklisten sind bisher nur durch automatische Tests abgesichert, ebenso alles unter Windows.
 
 ## Die drei Befehle
 
@@ -18,9 +18,9 @@ yaah ist ein Plugin für [Claude Code](https://claude.com/claude-code) und [Open
 
 Du brauchst:
 
-- macOS oder Linux, unter Windows WSL. Auf Macs mit Intel-Chip fehlt semgrep und damit die Suche nach Sicherheitslücken und Zugangsdaten, denn es gibt dafür kein fertiges Paket
+- macOS, Linux oder Windows. Auf Macs mit Intel-Chip fehlt semgrep und damit die Suche nach Sicherheitslücken und Zugangsdaten, denn es gibt dafür kein fertiges Paket
 - Claude Code (getestet mit 2.1.358) oder OpenCode ab 2.5.1 (getestet mit 2.5.1 und 2.7.0)
-- Git, Python 3.11 oder neuer und Node.js 22 (ab 22.18) oder ab 24, mit npm
+- Git, Python 3.11 oder neuer und Node.js 22 (ab 22.18) oder ab 24, mit npm. Unter Windows [Git für Windows](https://git-scm.com/downloads/win) mit Git Bash, darin laufen die Prüfungen. Ubuntu und Debian brauchen zusätzlich das Paket `python3-venv`
 - rund 600 MB Platz für die Prüfwerkzeuge
 
 ### Claude Code
@@ -43,8 +43,10 @@ claude plugin uninstall yaah@yaah
 Im Terminal, danach OpenCode neu starten:
 
 ```bash
-opencode plugin add github:flojud/yaa-harness
+opencode plugin add "@flojud/yaah@latest"
 ```
+
+Mit `@latest` kommen Updates von selbst. Hast du yaah früher mit `github:flojud/yaa-harness` installiert, entferne diesen Eintrag aus `opencode.json`.
 
 Die Befehle heißen genauso und arbeiten mit denselben Dateien, du kannst also zwischen beiden Programmen wechseln. Unterschiede:
 
@@ -55,7 +57,7 @@ Die Befehle heißen genauso und arbeiten mit denselben Dateien, du kannst also z
   {
     "plugins": [
       {
-        "package": "github:flojud/yaa-harness",
+        "package": "@flojud/yaah@latest",
         "options": { "models": { "complex": "anbieter/modell", "mid": "anbieter/modell", "low": "anbieter/modell" } }
       }
     ]
@@ -117,7 +119,7 @@ Lies vor allem, was unter „Annahmen“ und „Nicht enthalten“ steht: Dort h
 /yaah:implement
 ```
 
-Gearbeitet wird auf dem Branch `yaah/einkaufsliste`. Am Ende steht eines von drei Ergebnissen:
+Gearbeitet wird auf dem Branch `yaah/einkaufsliste`. Am Ende steht eines von vier Ergebnissen:
 
 - **abgenommen:** Alles ist geprüft und in deinen Branch gemergt. Nur wenn der sich während des Laufs verändert hat, mergst du selbst.
 - **nicht abgenommen:** Der Abnahme fehlt nach drei Runden noch etwas. Der Branch bleibt liegen.

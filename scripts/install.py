@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Installiert die Prüfwerkzeuge des Plugins.
 
-package.json und npm-shrinkwrap.json: ESLint und Open Code Review. Als `devDependencies`, denn sonst installieren Claude Code
-und OpenCode sie mit dem Plugin, jedes auf seine Art. Die Lockdatei heißt nicht package-lock.json, weil npm die weglässt, wenn
-OpenCode das Plugin aus Git holt. `overrides`: eslint-plugin-jsx-a11y lässt ESLint 10 noch nicht zu. Für Python dasselbe:
+package.json und tools-lock.json: ESLint und Open Code Review. Als `devDependencies`, denn sonst installieren Claude Code
+und OpenCode sie mit dem Plugin, jedes auf seine Art. Die Lockdatei hat einen eigenen Namen: package-lock.json ließe npm im
+Paket weg, und mit npm-shrinkwrap.json installierte es doch alles mit. Nach einem Versionswechsel in package.json:
+
+    npm install --package-lock-only --ignore-scripts && cp package-lock.json tools-lock.json
+
+`overrides`: eslint-plugin-jsx-a11y lässt ESLint 10 noch nicht zu. Für Python dasselbe:
 
     requirements.in    entspricht package.json: die Werkzeuge, die wir wollen. Gibt es eines für ein System nicht fertig,
                        braucht es dort eine Bedingung, sonst scheitert die ganze Installation
-    requirements.txt   entspricht npm-shrinkwrap.json: alle Pakete mit Version und Prüfsumme
+    requirements.txt   entspricht tools-lock.json: alle Pakete mit Version und Prüfsumme
     .tools/            entspricht node_modules: der Ort der Installation
 
 Gehört zu /yaah:init. Danach hält ein Hook beim Sitzungsstart die Werkzeuge aktuell (--hook), aber nur in Projekten
@@ -17,7 +21,6 @@ Nach einer Änderung an requirements.in das Lockfile neu schreiben:
     uv pip compile --universal --generate-hashes --python-version 3.11 --only-binary :all: \\
         requirements.in -o requirements.txt
 """
-import fcntl
 import json
 import os
 import shutil
@@ -27,6 +30,22 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).parent.parent
 LOCK, TOOLS = PLUGIN / "requirements.txt", PLUGIN / ".tools"
+
+if os.name == "nt":
+    import msvcrt
+
+    def wait_for(lock):
+        os.lseek(lock.fileno(), 1 << 30, os.SEEK_SET)  # hinter dem Ende, denn was gesperrt ist, kann pip dort nicht lesen
+        while True:
+            try:
+                return msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError:
+                continue  # gibt nach 10 Sekunden auf
+else:
+    import fcntl
+
+    def wait_for(lock):
+        fcntl.flock(lock, fcntl.LOCK_EX)
 
 
 def python_ready():
@@ -59,11 +78,11 @@ def run(*steps):
 
 def install_python():
     shutil.rmtree(TOOLS, ignore_errors=True)
-    python = TOOLS / "bin/python"
+    python = TOOLS / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     # Nur fertige Pakete mit passender Prüfsumme, beim Installieren läuft also kein fremder Code.
     what = ["--only-binary", ":all:", "--require-hashes", "-r", LOCK]
-    if shutil.which("uv"):
-        error = run(["uv", "venv", "-q", "--python", ">=3.11", TOOLS], ["uv", "pip", "install", "-q", "--python", python, *what])
+    if uv := shutil.which("uv"):
+        error = run([uv, "venv", "-q", "--python", ">=3.11", TOOLS], [uv, "pip", "install", "-q", "--python", python, *what])
     else:
         error = run([sys.executable, "-m", "venv", TOOLS], [python, "-m", "pip", "install", "-q", "--disable-pip-version-check", *what])
     if not error:
@@ -72,14 +91,19 @@ def install_python():
     return error
 
 
+def install_node():
+    shutil.copy(PLUGIN / "tools-lock.json", PLUGIN / "package-lock.json")
+    return run([shutil.which("npm"), "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"])
+
+
 def install():
     """Liefert die Fehlermeldungen, bei Erfolg einen leeren Text."""
     if ready():
         return ""
     with open(LOCK) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # zwei Sitzungen gleichzeitig: die zweite wartet
+        wait_for(lock)  # zwei Sitzungen gleichzeitig: die zweite wartet
         errors = [python_ready() or install_python(),
-                  node_ready() or run(["npm", "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"])]
+                  node_ready() or install_node()]
     return "\n".join(e for e in errors if e and e is not True)
 
 

@@ -1,8 +1,10 @@
 {
-  "name": "yaah",
-  "version": "0.2.2",
-  "private": true,
-  "description": "Einstieg für OpenCode und Prüfwerkzeuge, installiert von scripts/install.py",
+  "name": "@flojud/yaah",
+  "version": "0.3.0",
+  "description": "Harness für Spec-Driven Development mit Claude Code und OpenCode",
+  "license": "MIT",
+  "publishConfig": { "access": "public" },
+  "repository": { "type": "git", "url": "git+https://github.com/flojud/yaa-harness.git" },
   "exports": "./opencode.mjs",
   "devDependencies": {
     "@alibaba-group/open-code-review": "1.15.4",

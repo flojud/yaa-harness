@@ -1,12 +1,13 @@
 {
-  "name": "yaah",
-  "version": "0.2.2",
+  "name": "@flojud/yaah",
+  "version": "0.3.0",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
-      "name": "yaah",
-      "version": "0.2.2",
+      "name": "@flojud/yaah",
+      "version": "0.3.0",
+      "license": "MIT",
       "devDependencies": {
         "@alibaba-group/open-code-review": "1.15.4",
         "eslint": "10.17.0",

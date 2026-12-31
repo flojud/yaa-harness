@@ -5,9 +5,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/install.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs", "install.py",
               "--hook"
             ],
             "async": true,
@@ -22,9 +22,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs", "plan.py",
               "hook"
             ],
             "timeout": 3600,
@@ -38,9 +38,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs", "plan.py",
               "hook"
             ],
             "timeout": 30
@@ -54,9 +54,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs", "plan.py",
               "hook"
             ],
             "timeout": 30
@@ -69,9 +69,9 @@
           {
             "type": "command",
             "if": "Read(*.env*)",
-            "command": "python3",
+            "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/plan.py",
+              "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs", "plan.py",
               "hook"
             ],
             "timeout": 30

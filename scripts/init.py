@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from detect import LOCKS, PY_MARKERS, describe, detect, list_files
+from detect import BIN, LOCKS, OWN, PY_MARKERS, PYTHON, describe, detect, list_files
 from governance import AREAS, CHECKS, PATH, split
 from install import ensure, ready
 from rules import DRAFT, Broken, load, problems
@@ -30,17 +30,17 @@ def git(*args, cwd):
 def rules(root, planned=()):
     """Freigaben für autonome Läufe. git push, Veröffentlichen und Löschen mit rm fehlen bewusst: Dafür fragt Claude."""
     names = {Path(f).name for f in list_files(root)}
-    found = ["Edit(*)", "Write(*)", "Bash(python3 *)", "Bash(mkdir *)", "Bash(git mv *)", "Bash(git rm *)"]
+    found = ["Edit(*)", "Write(*)", f"Bash({PYTHON} *)", "Bash(mkdir *)", "Bash(git mv *)", "Bash(git rm *)"]
     pm = next((pm for lock, pm in LOCKS.items() if lock in names), "npm")
     if "package.json" in names or "js" in planned:
         found += [f"Bash({pm} {c} *)" for c in ("run", "test", "install", "add", "update", "exec", "audit")]
         found += ["Bash(npx *)", "Bash(node *)"]
     if names & PY_MARKERS or any(n.endswith(".py") for n in names) or "python" in planned:
-        found += ["Bash(python *)", "Bash(.venv/bin/*)"]
+        found += ["Bash(python *)", f"Bash(.venv/{BIN}/*)"]
         if "uv.lock" in names:
             found += [f"Bash(uv {c} *)" for c in ("run", "add", "sync", "lock")]
-    tools = {g["run"].split()[0] for g in detect(root) if not g["run"].startswith(sys.executable) and not g["name"].startswith("Regel ")} - {"python3", pm}
-    return found + [f"Bash({tool} *)" for tool in sorted(tools)]
+    tools = {g["run"].split()[0] for g in detect(root) if not g["run"].startswith(OWN) and g["name"] != "secrets" and not g["name"].startswith("Regel ")} - {PYTHON, pm}
+    return list(dict.fromkeys(found + [f"Bash({tool} *)" for tool in sorted(tools)]))
 
 
 def settings(root):
@@ -66,7 +66,7 @@ def allow(root, planned):
     if new:
         data.setdefault("permissions", {}).setdefault("allow", []).extend(new)
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", newline="\n")
     print(f"{len(new)} Freigaben ergänzt in .claude/settings.json")
 
 

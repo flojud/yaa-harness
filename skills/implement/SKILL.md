@@ -3,7 +3,7 @@ name: implement
 description: Setzt eine geplante Spec autonom um - develop, deterministische Tests, simplify, code review, acceptance, audit, dann Merge. Läuft in Schleife bis zum Abbruchkriterium.
 argument-hint: "[slug]"
 disable-model-invocation: true
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py" *)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" gate.py *)
 ---
 
 Du orchestrierst. Code schreiben und Ergebnisse beurteilen andere: `gate.py` bestimmt die nächste Aktion, Subagents führen sie aus, Hooks prüfen das Ergebnis und setzen den Status.
@@ -13,7 +13,7 @@ Du orchestrierst. Code schreiben und Ergebnisse beurteilen andere: `gate.py` bes
 Mit `timeout: 600000`, weil die Gates einmal probeweise laufen:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py" start "${CLAUDE_SESSION_ID}" $ARGUMENTS
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" gate.py start "${CLAUDE_SESSION_ID}" $ARGUMENTS
 ```
 
 Schlägt der Start fehl, nenne dem Nutzer die Ursache und beende dich.
@@ -21,7 +21,7 @@ Schlägt der Start fehl, nenne dem Nutzer die Ursache und beende dich.
 ## 2. Schleife
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/gate.py" next
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" gate.py next
 ```
 
 Bei jeder Aktion außer `done`: Starte genau einen Subagent mit `agent` und `prompt` aus der Ausgabe, unverändert, und mit `model`, wenn es dabeisteht. Warte, bis er fertig ist, und rufe dann wieder `next` auf. Das gilt auch, wenn er einen Fehlschlag meldet: Ob wiederholt, eskaliert oder abgebrochen wird, entscheidet `next`.

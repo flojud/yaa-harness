@@ -3,7 +3,7 @@ name: init
 description: Richtet ein Projekt für yaah ein - Prüfwerkzeuge, die Governance mit festen, geprüften Regeln in einem gründlichen Interview und Freigaben für autonome Läufe.
 argument-hint: "[Bereiche, die neu geklärt werden sollen]"
 disable-model-invocation: true
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/init.py" check), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/init.py" area *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" prove), Edit(.yaah/draft/**)
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" init.py check), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" init.py area *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" rules.py prove), Edit(.yaah/draft/**)
 ---
 
 Du richtest dieses Projekt für yaah ein. Das ist der einzige Schritt mit Rückfragen: `/yaah:plan` und `/yaah:implement` arbeiten danach autonom und haben nur, was hier festgehalten wird.
@@ -17,7 +17,7 @@ Das Ergebnis ist die **Governance**. Ihre Richtung hält fest, warum es das Proj
 Mit `timeout: 600000`, denn beim ersten Mal werden die Prüfwerkzeuge installiert (rund 600 MB):
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/init.py" check
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" init.py check
 ```
 
 Lies README, `CLAUDE.md`, `AGENTS.md`, alle Manifeste und Configs, die Ordnerstruktur und zu jedem Teil des Projekts typische Quelldateien. Achte auf Entscheidungen, die schon im Code stecken: Muster, Schichten, Netzaufrufe, gespeicherte Daten, Abhängigkeiten. Eine Beobachtung ist eine Frage, nie ein Schluss: Was im Code steht, kann ein Versehen sein.
@@ -45,7 +45,7 @@ Jeder Satz der Richtung lehnt etwas ab, wozu jemand Vernünftiges Ja sagen würd
 Die Reihenfolge ist FACH, ARCH, TECH, DATA, SEC, UX, PERF, QA, OPS, AGENT. Hol dir zu Beginn jedes Bereichs die Liste, auch wenn du sie zu kennen glaubst:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/init.py" area FACH
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" init.py area FACH
 ```
 
 1. **Fragen.** Kläre jeden Punkt unter „Klären“, der auf das Projekt zutreffen kann, in so vielen Dialogen wie nötig. Belegt das Repo eine Antwort, frage, ob sie so bleiben soll, statt offen zu fragen. Dann hake nach: Wo hört das auf? Was gilt im Grenzfall? Welche naheliegende Umgehung wäre auch verboten?
@@ -107,7 +107,7 @@ Prüfe jeden Fund selbst. Was die Antworten des Nutzers schon entscheiden, arbei
 ## 5. Beweis
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" prove
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" rules.py prove
 ```
 
 Das Script verlangt alle zehn Bereiche, prüft die Form und lässt jede semgrep-Prüfung gegen ihre Beispiele laufen. Behebe alles, was es meldet. Streiche dafür nie ein Beispiel aus `bad`. Erkennt keine Prüfung eine Umgehung, die sich auch nicht abdecken lässt, stelle die Regel auf `code-reviewer` um und sage es dem Nutzer.
@@ -159,7 +159,7 @@ Nur ein Mensch, dem dieses Projekt gehört, ändert diesen Text. Agents ändern 
 **Ratifizieren.** Schreibe den fertigen Entwurf wortgleich mit dem Werkzeug `Write` nach `.yaah/memory/governance.md`, nie über Bash. Ein Hook prüft die Form, danach zeigt Claude Code dem Nutzer den Text und fragt ihn. **Diese Zustimmung ist die Ratifizierung**, kündige sie in einem Satz so an. Lehnt er ab, ändere, was er nennt. Danach übernimmst du die Prüfungen:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/rules.py" install
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" rules.py install
 ```
 
 **Einrichten.** Frage mit `multiSelect` nach dem, was noch fehlt:
@@ -179,7 +179,7 @@ Es gilt @.yaah/memory/governance.md. Ihre nummerierten Regeln gelten ausnahmslos
 Für die Freigaben hängst du im leeren Projekt den Stack an, `js`, `python` oder beide:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/init.py" allow
+node "${CLAUDE_PLUGIN_ROOT}/scripts/python.mjs" init.py allow
 ```
 
 Wird ein Befehl abgelehnt oder blockiert, umgehe das nicht. Nenne ihn dem Nutzer, damit er ihn mit `!` selbst ausführen kann.
